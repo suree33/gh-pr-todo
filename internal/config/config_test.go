@@ -277,6 +277,129 @@ func TestParse(t *testing.T) {
 			t.Fatalf("expected NOTE ignored, got %v", cfg.Ignored)
 		}
 	})
+
+	t.Run("comment-only and whitespace-only YAML returns empty config", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			data string
+		}{
+			{name: "comments only", data: "# a comment\n# another\n"},
+			{name: "whitespace only", data: "   \n  \n"},
+			{name: "null document", data: "null\n"},
+			{name: "empty document marker", data: "---\n"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				cfg, err := Parse([]byte(tc.data), "test")
+				if err != nil {
+					t.Fatalf("Parse() unexpected error: %v", err)
+				}
+				if cfg.Severities != nil || cfg.Ignored != nil || !cfg.Found {
+					t.Fatalf("Parse() = %+v, want empty Found config", cfg)
+				}
+			})
+		}
+	})
+
+	t.Run("unknown top-level key returns error", func(t *testing.T) {
+		for _, tc := range []struct {
+			name       string
+			data       string
+			wantKey    string
+			wantSource string
+		}{
+			{
+				name:       "misspelled severity",
+				data:       "severty:\n  error:\n    - TODO\n",
+				wantKey:    "severty",
+				wantSource: ".gh-pr-todo.yml",
+			},
+			{
+				name:       "misspelled ignore",
+				data:       "ignored:\n  - NOTE\n",
+				wantKey:    "ignored",
+				wantSource: ".github/gh-pr-todo.yml",
+			},
+			{
+				name:       "wrong case key",
+				data:       "Severity:\n  error:\n    - TODO\n",
+				wantKey:    "Severity",
+				wantSource: ".gh-pr-todo.yml",
+			},
+			{
+				name:       "unknown key alongside valid keys",
+				data:       "severity:\n  error:\n    - TODO\nunknown_option: true\n",
+				wantKey:    "unknown_option",
+				wantSource: "/path/to/config.yml",
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				_, err := Parse([]byte(tc.data), tc.wantSource)
+				if err == nil {
+					t.Fatalf("Parse() expected error for unknown key %q, got nil", tc.wantKey)
+				}
+				got := err.Error()
+				if !strings.Contains(got, tc.wantSource) {
+					t.Fatalf("Parse() error = %q, expected source %q", got, tc.wantSource)
+				}
+				if !strings.Contains(got, tc.wantKey) {
+					t.Fatalf("Parse() error = %q, expected unknown key %q", got, tc.wantKey)
+				}
+				if !strings.Contains(got, "unknown config key") {
+					t.Fatalf("Parse() error = %q, expected 'unknown config key'", got)
+				}
+			})
+		}
+	})
+
+	t.Run("non-string top-level key returns error", func(t *testing.T) {
+		_, err := Parse([]byte("123: foo\n"), "test.yml")
+		if err == nil {
+			t.Fatal("Parse() expected error for non-string top-level key, got nil")
+		}
+		if !strings.Contains(err.Error(), "test.yml") {
+			t.Fatalf("Parse() error = %q, expected source path", err.Error())
+		}
+	})
+
+	t.Run("valid aliased top-level key is accepted", func(t *testing.T) {
+		data := []byte("severity:\n  error:\n    - &ign ignore\n*ign:\n  - NOTE\n")
+		cfg, err := Parse(data, "test.yml")
+		if err != nil {
+			t.Fatalf("Parse() unexpected error: %v", err)
+		}
+		if cfg.Severities["IGNORE"] != todotype.SeverityError {
+			t.Fatalf("expected IGNORE=error, got %v", cfg.Severities)
+		}
+		if !cfg.Ignored["NOTE"] {
+			t.Fatalf("expected NOTE ignored, got %v", cfg.Ignored)
+		}
+	})
+
+	t.Run("merged unknown key with control characters is rejected and escaped", func(t *testing.T) {
+		data := []byte("<<:\n  \"\\x1b[31mseverty\\x1b[0m\": true\n")
+		_, err := Parse(data, "remote:main:.gh-pr-todo.yml")
+		if err == nil {
+			t.Fatal("Parse() expected error for merged unknown key, got nil")
+		}
+		got := err.Error()
+		if strings.Contains(got, "\x1b") {
+			t.Fatalf("Parse() error contains raw ESC byte: %q", got)
+		}
+		if !strings.Contains(got, "unknown config key") {
+			t.Fatalf("Parse() error = %q, expected 'unknown config key'", got)
+		}
+	})
+
+	t.Run("aliased sequence tagged merge as key returns error without panicking", func(t *testing.T) {
+		data := []byte("severity:\n  error:\n    - &x !!merge [TODO]\n*x:\n  foo: bar\n")
+		_, err := Parse(data, "test.yml")
+		if err == nil {
+			t.Fatal("Parse() expected error for non-scalar merge-tagged key, got nil")
+		}
+		if !strings.Contains(err.Error(), "invalid non-string config key") {
+			t.Fatalf("Parse() error = %q, expected 'invalid non-string config key'", err.Error())
+		}
+	})
 }
 
 func TestDefaultConfigYAMLParsesToRuntimeDefaults(t *testing.T) {
@@ -721,6 +844,70 @@ func TestLoadLocal(t *testing.T) {
 		_, err := LoadLocal(t.TempDir(), userConfigDir)
 		if err == nil {
 			t.Fatal("LoadLocal() expected error for invalid severity key, got nil")
+		}
+	})
+
+	t.Run("unknown key in .gh-pr-todo.yml returns error", func(t *testing.T) {
+		repoRoot := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(repoRoot, ".git"), 0755); err != nil {
+			t.Fatalf("MkdirAll() error: %v", err)
+		}
+		cfgPath := filepath.Join(repoRoot, ".gh-pr-todo.yml")
+		if err := os.WriteFile(cfgPath, []byte("severty:\n  error:\n    - TODO\n"), 0644); err != nil {
+			t.Fatalf("WriteFile() error: %v", err)
+		}
+
+		_, err := LoadLocal(repoRoot, t.TempDir())
+		if err == nil {
+			t.Fatal("LoadLocal() expected error for unknown key in .gh-pr-todo.yml, got nil")
+		}
+		if !strings.Contains(err.Error(), cfgPath) || !strings.Contains(err.Error(), "severty") {
+			t.Fatalf("LoadLocal() error = %q, want path and key", err.Error())
+		}
+	})
+
+	t.Run("unknown key in .github/gh-pr-todo.yml returns error without falling back to root", func(t *testing.T) {
+		repoRoot := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(repoRoot, ".git"), 0755); err != nil {
+			t.Fatalf("MkdirAll() error: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(repoRoot, ".gh-pr-todo.yml"), []byte("severity:\n  warning:\n    - TODO\n"), 0644); err != nil {
+			t.Fatalf("WriteFile() error: %v", err)
+		}
+		if err := os.MkdirAll(filepath.Join(repoRoot, ".github"), 0755); err != nil {
+			t.Fatalf("MkdirAll() error: %v", err)
+		}
+		narrowPath := filepath.Join(repoRoot, ".github", "gh-pr-todo.yml")
+		if err := os.WriteFile(narrowPath, []byte("severty:\n  error:\n    - TODO\n"), 0644); err != nil {
+			t.Fatalf("WriteFile() error: %v", err)
+		}
+
+		_, err := LoadLocal(repoRoot, t.TempDir())
+		if err == nil {
+			t.Fatal("LoadLocal() expected error for unknown key in .github/gh-pr-todo.yml, got nil")
+		}
+		if !strings.Contains(err.Error(), narrowPath) || !strings.Contains(err.Error(), "severty") {
+			t.Fatalf("LoadLocal() error = %q, want path and key", err.Error())
+		}
+	})
+
+	t.Run("unknown key in global config returns error", func(t *testing.T) {
+		userConfigDir := t.TempDir()
+		globalDir := filepath.Join(userConfigDir, "gh-pr-todo")
+		if err := os.MkdirAll(globalDir, 0755); err != nil {
+			t.Fatalf("MkdirAll() error: %v", err)
+		}
+		globalPath := filepath.Join(globalDir, "config.yml")
+		if err := os.WriteFile(globalPath, []byte("severty:\n  error:\n    - TODO\n"), 0644); err != nil {
+			t.Fatalf("WriteFile() error: %v", err)
+		}
+
+		_, err := LoadLocal(t.TempDir(), userConfigDir)
+		if err == nil {
+			t.Fatal("LoadLocal() expected error for unknown key in global config, got nil")
+		}
+		if !strings.Contains(err.Error(), globalPath) || !strings.Contains(err.Error(), "severty") {
+			t.Fatalf("LoadLocal() error = %q, want path and key", err.Error())
 		}
 	})
 }

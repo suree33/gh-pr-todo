@@ -1052,3 +1052,74 @@ func TestCollectTODOs(t *testing.T) {
 		}
 	})
 }
+
+func TestCollectTODOsQuotedDiffPaths(t *testing.T) {
+	metaJSON := `{"headRefOid":"abc123","headRepository":{"nameWithOwner":"o/r"}}`
+	diff := "diff --git a/normal.go b/normal.go\n" +
+		"--- a/normal.go\n" +
+		"+++ b/normal.go\n" +
+		"@@ -1,2 +1,3 @@\n" +
+		" package main\n" +
+		"+// TODO: normal file\n" +
+		" func main() {}\n" +
+		"diff --git \"a/docs/\\346\\227\\245\\346\\234\\254\\350\\252\\236.go\" \"b/docs/\\346\\227\\245\\346\\234\\254\\350\\252\\236.go\"\n" +
+		"new file mode 100644\n" +
+		"--- /dev/null\n" +
+		"+++ \"b/docs/\\346\\227\\245\\346\\234\\254\\350\\252\\236.go\"\n" +
+		"@@ -0,0 +1,2 @@\n" +
+		"+package docs\n" +
+		"+// FIXME: quoted go file\n" +
+		"diff --git \"a/docs/\\346\\227\\245\\346\\234\\254\\350\\252\\236.xyz\" \"b/docs/\\346\\227\\245\\346\\234\\254\\350\\252\\236.xyz\"\n" +
+		"new file mode 100644\n" +
+		"--- /dev/null\n" +
+		"+++ \"b/docs/\\346\\227\\245\\346\\234\\254\\350\\252\\236.xyz\"\n" +
+		"@@ -0,0 +1 @@\n" +
+		"+# TODO: quoted text file\n"
+
+	withGhExec(t, func(args ...string) (bytes.Buffer, bytes.Buffer, error) {
+		if args[0] == "pr" && args[1] == "diff" {
+			return *bytes.NewBufferString(diff), bytes.Buffer{}, nil
+		}
+		if args[0] == "pr" && args[1] == "view" {
+			return *bytes.NewBufferString(metaJSON), bytes.Buffer{}, nil
+		}
+		t.Fatalf("unexpected ghExec call: %v", args)
+		return bytes.Buffer{}, bytes.Buffer{}, nil
+	})
+
+	fileResponses := map[string][]byte{
+		"repos/o/r/contents/normal.go?ref=abc123":                           []byte("package main\n// TODO: normal file\nfunc main() {}\n"),
+		"repos/o/r/contents/docs/%E6%97%A5%E6%9C%AC%E8%AA%9E.go?ref=abc123": []byte("package docs\n// FIXME: quoted go file\n"),
+	}
+	client := &fakeRESTClient{handler: func(method, path string) (*http.Response, error) {
+		if method != http.MethodGet {
+			t.Errorf("REST method = %q, expected %q", method, http.MethodGet)
+		}
+		data, ok := fileResponses[path]
+		if !ok {
+			t.Errorf("unexpected REST path = %q", path)
+			return nil, restHTTPError(http.StatusNotFound, "Not Found")
+		}
+		response, _ := newRESTResponse(data)
+		return response, nil
+	}}
+	withRESTClientFactory(t, func(string) (restClient, error) {
+		return client, nil
+	})
+
+	got, err := CollectTODOs(NewClient(), "o/r", "1", defaultTypes)
+	if err != nil {
+		t.Fatalf("CollectTODOs() unexpected error: %v", err)
+	}
+	want := []types.TODO{
+		{Filename: "normal.go", Line: 2, Comment: "// TODO: normal file", Type: "TODO"},
+		{Filename: "docs/日本語.go", Line: 2, Comment: "// FIXME: quoted go file", Type: "FIXME"},
+		{Filename: "docs/日本語.xyz", Line: 1, Comment: "# TODO: quoted text file", Type: "TODO"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("CollectTODOs() = %#v, expected %#v", got, want)
+	}
+	if reqs := client.requestsSnapshot(); len(reqs) != 2 {
+		t.Fatalf("REST request count = %d, expected 2: %v", len(reqs), reqs)
+	}
+}

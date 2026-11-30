@@ -850,6 +850,28 @@ diff --git a/main.go b/main.go
 			todoTypes: defaultTypesForPathTest,
 			expected:  []string{"main.go"},
 		},
+		{
+			name: "quoted UTF-8 path with supported language",
+			diff: "diff --git \"a/docs/\\346\\227\\245\\346\\234\\254\\350\\252\\236.go\" \"b/docs/\\346\\227\\245\\346\\234\\254\\350\\252\\236.go\"\n" +
+				"--- /dev/null\n" +
+				"+++ \"b/docs/\\346\\227\\245\\346\\234\\254\\350\\252\\236.go\"\n" +
+				"@@ -0,0 +1,2 @@\n" +
+				"+package docs\n" +
+				"+// TODO: quoted go file\n",
+			todoTypes: defaultTypesForPathTest,
+			expected:  []string{"docs/日本語.go"},
+		},
+		{
+			name: "quoted path with space and trailing tab",
+			diff: "diff --git \"a/docs/\\346\\227\\245\\346\\234\\254\\350\\252\\236 file.go\" \"b/docs/\\346\\227\\245\\346\\234\\254\\350\\252\\236 file.go\"\n" +
+				"--- /dev/null\n" +
+				"+++ \"b/docs/\\346\\227\\245\\346\\234\\254\\350\\252\\236 file.go\"\t\n" +
+				"@@ -0,0 +1,2 @@\n" +
+				"+package docs\n" +
+				"+// TODO: quoted with space\n",
+			todoTypes: defaultTypesForPathTest,
+			expected:  []string{"docs/日本語 file.go"},
+		},
 	}
 
 	for _, tt := range tests {
@@ -857,6 +879,217 @@ diff --git a/main.go b/main.go
 			got := ExtractPathsRequiringContents(tt.diff, tt.todoTypes)
 			if !reflect.DeepEqual(got, tt.expected) {
 				t.Fatalf("ExtractPathsRequiringContents() = %v, expected %v", got, tt.expected)
+			}
+		})
+	}
+}
+
+func TestQuotedDiffPaths(t *testing.T) {
+	tests := []struct {
+		name             string
+		diff             string
+		files            map[string][]byte
+		wantChangedPaths []string
+		wantFileChanges  []fileChange
+		wantParseDiff    []types.TODO
+		wantWithContents []types.TODO
+	}{
+		{
+			name: "git core.quotePath=true UTF-8 path",
+			diff: "diff --git \"a/\\346\\227\\245\\346\\234\\254\\350\\252\\236.txt\" \"b/\\346\\227\\245\\346\\234\\254\\350\\252\\236.txt\"\n" +
+				"new file mode 100644\n" +
+				"index 0000000..ef12765\n" +
+				"--- /dev/null\n" +
+				"+++ \"b/\\346\\227\\245\\346\\234\\254\\350\\252\\236.txt\"\n" +
+				"@@ -0,0 +1 @@\n" +
+				"+# TODO: quoted path repro\n",
+			files:            map[string][]byte{},
+			wantChangedPaths: []string{"日本語.txt"},
+			wantFileChanges: []fileChange{
+				{path: "日本語.txt", addedRanges: []lineRange{{start: 1, end: 1}}},
+			},
+			wantParseDiff: []types.TODO{
+				{Filename: "日本語.txt", Line: 1, Comment: "# TODO: quoted path repro", Type: "TODO"},
+			},
+			wantWithContents: []types.TODO{
+				{Filename: "日本語.txt", Line: 1, Comment: "# TODO: quoted path repro", Type: "TODO"},
+			},
+		},
+		{
+			name: "git core.quotePath=false UTF-8 path",
+			diff: "diff --git a/日本語.txt b/日本語.txt\n" +
+				"new file mode 100644\n" +
+				"index 0000000..ef12765\n" +
+				"--- /dev/null\n" +
+				"+++ b/日本語.txt\n" +
+				"@@ -0,0 +1 @@\n" +
+				"+# TODO: unquoted path repro\n",
+			files:            map[string][]byte{},
+			wantChangedPaths: []string{"日本語.txt"},
+			wantFileChanges: []fileChange{
+				{path: "日本語.txt", addedRanges: []lineRange{{start: 1, end: 1}}},
+			},
+			wantParseDiff: []types.TODO{
+				{Filename: "日本語.txt", Line: 1, Comment: "# TODO: unquoted path repro", Type: "TODO"},
+			},
+			wantWithContents: []types.TODO{
+				{Filename: "日本語.txt", Line: 1, Comment: "# TODO: unquoted path repro", Type: "TODO"},
+			},
+		},
+		{
+			name: "quoted path after normal path keeps file boundaries separate",
+			diff: "diff --git a/normal.go b/normal.go\n" +
+				"index 1234567..abcdefg 100644\n" +
+				"--- a/normal.go\n" +
+				"+++ b/normal.go\n" +
+				"@@ -1,2 +1,3 @@\n" +
+				" package main\n" +
+				"+// TODO: normal file\n" +
+				" func main() {}\n" +
+				"diff --git \"a/\\346\\227\\245\\346\\234\\254\\350\\252\\236.go\" \"b/\\346\\227\\245\\346\\234\\254\\350\\252\\236.go\"\n" +
+				"new file mode 100644\n" +
+				"index 0000000..abcdefg\n" +
+				"--- /dev/null\n" +
+				"+++ \"b/\\346\\227\\245\\346\\234\\254\\350\\252\\236.go\"\n" +
+				"@@ -0,0 +1,2 @@\n" +
+				"+package main\n" +
+				"+// FIXME: quoted go file\n",
+			files: map[string][]byte{
+				"normal.go": []byte("package main\n// TODO: normal file\nfunc main() {}\n"),
+				"日本語.go":    []byte("package main\n// FIXME: quoted go file\n"),
+			},
+			wantChangedPaths: []string{"normal.go", "日本語.go"},
+			wantFileChanges: []fileChange{
+				{path: "normal.go", addedRanges: []lineRange{{start: 2, end: 2}}},
+				{path: "日本語.go", addedRanges: []lineRange{{start: 1, end: 2}}},
+			},
+			wantParseDiff: []types.TODO{
+				{Filename: "normal.go", Line: 2, Comment: "// TODO: normal file", Type: "TODO"},
+				{Filename: "日本語.go", Line: 2, Comment: "// FIXME: quoted go file", Type: "FIXME"},
+			},
+			wantWithContents: []types.TODO{
+				{Filename: "normal.go", Line: 2, Comment: "// TODO: normal file", Type: "TODO"},
+				{Filename: "日本語.go", Line: 2, Comment: "// FIXME: quoted go file", Type: "FIXME"},
+			},
+		},
+		{
+			name: "quoted path with escaped quote backslash and tab",
+			diff: "diff --git \"a/dir/a\\\"b\\\\c\\td.go\" \"b/dir/a\\\"b\\\\c\\td.go\"\n" +
+				"new file mode 100644\n" +
+				"--- /dev/null\n" +
+				"+++ \"b/dir/a\\\"b\\\\c\\td.go\"\n" +
+				"@@ -0,0 +1,2 @@\n" +
+				"+package dir\n" +
+				"+// TODO: escaped chars\n",
+			files: map[string][]byte{
+				"dir/a\"b\\c\td.go": []byte("package dir\n// TODO: escaped chars\n"),
+			},
+			wantChangedPaths: []string{"dir/a\"b\\c\td.go"},
+			wantFileChanges: []fileChange{
+				{path: "dir/a\"b\\c\td.go", addedRanges: []lineRange{{start: 1, end: 2}}},
+			},
+			wantParseDiff: []types.TODO{
+				{Filename: "dir/a\"b\\c\td.go", Line: 2, Comment: "// TODO: escaped chars", Type: "TODO"},
+			},
+			wantWithContents: []types.TODO{
+				{Filename: "dir/a\"b\\c\td.go", Line: 2, Comment: "// TODO: escaped chars", Type: "TODO"},
+			},
+		},
+		{
+			name: "unquoted and quoted paths with spaces and trailing tab",
+			diff: "diff --git a/a b.go b/a b.go\n" +
+				"--- /dev/null\n" +
+				"+++ b/a b.go\t\n" +
+				"@@ -0,0 +1,2 @@\n" +
+				"+package main\n" +
+				"+// TODO: space path\n" +
+				"diff --git \"a/\\346\\227\\245\\346\\234\\254\\350\\252\\236 file.go\" \"b/\\346\\227\\245\\346\\234\\254\\350\\252\\236 file.go\"\n" +
+				"--- /dev/null\n" +
+				"+++ \"b/\\346\\227\\245\\346\\234\\254\\350\\252\\236 file.go\"\t\n" +
+				"@@ -0,0 +1,2 @@\n" +
+				"+package main\n" +
+				"+// HACK: quoted space path\n",
+			files: map[string][]byte{
+				"a b.go":      []byte("package main\n// TODO: space path\n"),
+				"日本語 file.go": []byte("package main\n// HACK: quoted space path\n"),
+			},
+			wantChangedPaths: []string{"a b.go", "日本語 file.go"},
+			wantFileChanges: []fileChange{
+				{path: "a b.go", addedRanges: []lineRange{{start: 1, end: 2}}},
+				{path: "日本語 file.go", addedRanges: []lineRange{{start: 1, end: 2}}},
+			},
+			wantParseDiff: []types.TODO{
+				{Filename: "a b.go", Line: 2, Comment: "// TODO: space path", Type: "TODO"},
+				{Filename: "日本語 file.go", Line: 2, Comment: "// HACK: quoted space path", Type: "HACK"},
+			},
+			wantWithContents: []types.TODO{
+				{Filename: "a b.go", Line: 2, Comment: "// TODO: space path", Type: "TODO"},
+				{Filename: "日本語 file.go", Line: 2, Comment: "// HACK: quoted space path", Type: "HACK"},
+			},
+		},
+		{
+			name: "added line starting with quoted header prefix stays in hunk",
+			diff: "diff --git a/notes.txt b/notes.txt\n" +
+				"--- /dev/null\n" +
+				"+++ b/notes.txt\n" +
+				"@@ -0,0 +1 @@\n" +
+				"+++ \"b/fake.txt\" # TODO: literal line\n",
+			files:            map[string][]byte{},
+			wantChangedPaths: []string{"notes.txt"},
+			wantFileChanges: []fileChange{
+				{path: "notes.txt", addedRanges: []lineRange{{start: 1, end: 1}}},
+			},
+			wantParseDiff: []types.TODO{
+				{Filename: "notes.txt", Line: 1, Comment: "# TODO: literal line", Type: "TODO"},
+			},
+			wantWithContents: []types.TODO{
+				{Filename: "notes.txt", Line: 1, Comment: "# TODO: literal line", Type: "TODO"},
+			},
+		},
+		{
+			name: "unrecognized header after normal file does not attach ranges to previous file",
+			diff: "diff --git a/normal.go b/normal.go\n" +
+				"--- a/normal.go\n" +
+				"+++ b/normal.go\n" +
+				"@@ -1,2 +1,3 @@\n" +
+				" package main\n" +
+				"+// TODO: normal file\n" +
+				" func main() {}\n" +
+				"diff --git a/broken b/broken\n" +
+				"--- /dev/null\n" +
+				"+++ \"b/unterminated\n" +
+				"@@ -0,0 +1,2 @@\n" +
+				"+line1\n" +
+				"+// TODO: ignored\n",
+			files: map[string][]byte{
+				"normal.go": []byte("package main\n// TODO: normal file\nfunc main() {}\n"),
+			},
+			wantChangedPaths: []string{"normal.go"},
+			wantFileChanges: []fileChange{
+				{path: "normal.go", addedRanges: []lineRange{{start: 2, end: 2}}},
+			},
+			wantParseDiff: []types.TODO{
+				{Filename: "normal.go", Line: 2, Comment: "// TODO: normal file", Type: "TODO"},
+			},
+			wantWithContents: []types.TODO{
+				{Filename: "normal.go", Line: 2, Comment: "// TODO: normal file", Type: "TODO"},
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := ExtractChangedPaths(tt.diff); !reflect.DeepEqual(got, tt.wantChangedPaths) {
+				t.Errorf("ExtractChangedPaths() = %#v, expected %#v", got, tt.wantChangedPaths)
+			}
+			if got := extractFileChanges(tt.diff); !reflect.DeepEqual(got, tt.wantFileChanges) {
+				t.Errorf("extractFileChanges() = %#v, expected %#v", got, tt.wantFileChanges)
+			}
+			if got := ParseDiff(tt.diff); !reflect.DeepEqual(got, tt.wantParseDiff) {
+				t.Errorf("ParseDiff() = %#v, expected %#v", got, tt.wantParseDiff)
+			}
+			if got := ParseDiffWithContents(tt.diff, tt.files); !reflect.DeepEqual(got, tt.wantWithContents) {
+				t.Errorf("ParseDiffWithContents() = %#v, expected %#v", got, tt.wantWithContents)
 			}
 		})
 	}

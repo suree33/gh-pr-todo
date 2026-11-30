@@ -257,7 +257,7 @@ func (c *Client) FetchChangedFileContents(repo, pr, diffOutput string, todoTypes
 		return files, fmt.Errorf("creating GitHub REST client: %w", err)
 	}
 
-	var failedPaths []string
+	failures := make(map[string]error)
 	type fetchResult struct {
 		path string
 		data []byte
@@ -277,13 +277,19 @@ func (c *Client) FetchChangedFileContents(repo, pr, diffOutput string, todoTypes
 	for range paths {
 		result := <-results
 		if result.err != nil {
-			failedPaths = append(failedPaths, result.path)
+			failures[result.path] = result.err
 			continue
 		}
 		files[result.path] = result.data
 	}
-	if len(failedPaths) > 0 {
-		return files, fmt.Errorf("failed to fetch %d changed file(s)", len(failedPaths))
+	if len(failures) > 0 {
+		errs := make([]error, 0, len(failures))
+		for _, path := range paths {
+			if err, failed := failures[path]; failed {
+				errs = append(errs, fmt.Errorf("%q: %w", path, err))
+			}
+		}
+		return files, fmt.Errorf("failed to fetch %d changed file(s): %w", len(failures), errors.Join(errs...))
 	}
 
 	return files, nil

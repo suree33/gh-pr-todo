@@ -454,6 +454,27 @@ func TestParse(t *testing.T) {
 			t.Fatalf("Parse() error = %q, expected 'invalid non-string config key'", err.Error())
 		}
 	})
+
+	t.Run("multiple YAML documents return error", func(t *testing.T) {
+		data := []byte("severity:\n  error:\n    - TODO\n---\nignore:\n  - NOTE\n")
+		_, err := Parse(data, "test.yml")
+		if err == nil {
+			t.Fatal("Parse() expected error for multiple YAML documents, got nil")
+		}
+		if !strings.Contains(err.Error(), "test.yml") || !strings.Contains(err.Error(), "multiple YAML documents") {
+			t.Fatalf("Parse() error = %q, expected source and multiple-document cause", err.Error())
+		}
+	})
+
+	t.Run("empty second YAML document returns error", func(t *testing.T) {
+		_, err := Parse([]byte("severity:\n  error:\n    - TODO\n---\n"), "test.yml")
+		if err == nil {
+			t.Fatal("Parse() expected error for empty second YAML document, got nil")
+		}
+		if !strings.Contains(err.Error(), "multiple YAML documents") {
+			t.Fatalf("Parse() error = %q, expected multiple-document cause", err.Error())
+		}
+	})
 }
 
 func TestDefaultConfigYAMLParsesToRuntimeDefaults(t *testing.T) {
@@ -968,6 +989,26 @@ func TestLoadLocal(t *testing.T) {
 		}
 		if !strings.Contains(err.Error(), globalPath) || !strings.Contains(err.Error(), "severty") {
 			t.Fatalf("LoadLocal() error = %q, want path and key", err.Error())
+		}
+	})
+
+	t.Run("multiple YAML documents in local config return error", func(t *testing.T) {
+		repoRoot := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(repoRoot, ".git"), 0755); err != nil {
+			t.Fatalf("MkdirAll() error: %v", err)
+		}
+		cfgPath := filepath.Join(repoRoot, ".gh-pr-todo.yml")
+		data := []byte("severity:\n  error:\n    - TODO\n---\nignore:\n  - NOTE\n")
+		if err := os.WriteFile(cfgPath, data, 0644); err != nil {
+			t.Fatalf("WriteFile() error: %v", err)
+		}
+
+		_, err := LoadLocal(repoRoot, t.TempDir())
+		if err == nil {
+			t.Fatal("LoadLocal() expected error for multiple YAML documents, got nil")
+		}
+		if !strings.Contains(err.Error(), cfgPath) || !strings.Contains(err.Error(), "multiple YAML documents") {
+			t.Fatalf("LoadLocal() error = %q, want path and multiple-document cause", err.Error())
 		}
 	})
 }

@@ -12,6 +12,7 @@ import (
 	"github.com/Suree33/gh-pr-todo/internal/config"
 	"github.com/Suree33/gh-pr-todo/internal/output"
 	"github.com/spf13/pflag"
+	"golang.org/x/term"
 )
 
 type Target int
@@ -369,11 +370,7 @@ func IsTerminalFile(v any) bool {
 	if !ok {
 		return false
 	}
-	info, err := file.Stat()
-	if err != nil {
-		return false
-	}
-	return info.Mode()&os.ModeCharDevice != 0
+	return term.IsTerminal(int(file.Fd()))
 }
 
 func PrintUsage(out io.Writer, fs *pflag.FlagSet) {

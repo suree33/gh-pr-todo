@@ -724,7 +724,7 @@ func TestLoadLocal(t *testing.T) {
 		if err := os.MkdirAll(globalDir, 0755); err != nil {
 			t.Fatalf("MkdirAll() error: %v", err)
 		}
-		if err := os.WriteFile(filepath.Join(globalDir, "config.yml"), []byte("severity:\n  error:\n    - TODO\n  notice:\n    - FIXME\n"), 0644); err != nil {
+		if err := os.WriteFile(filepath.Join(globalDir, "config.yml"), []byte("severity:\n  error:\n    - TODO\n  notice:\n    - FIXME\nignore_paths:\n  - vendor/**\n"), 0644); err != nil {
 			t.Fatalf("WriteFile() error: %v", err)
 		}
 
@@ -748,9 +748,12 @@ func TestLoadLocal(t *testing.T) {
 		if cfg.Severities["TODO"] != todotype.SeverityWarning {
 			t.Fatalf("expected TODO=warning (repo replaces global), got %v", cfg.Severities["TODO"])
 		}
-		// FIXME from global should NOT survive whole-file replacement
+		// FIXME and ignore_paths from global should NOT survive whole-file replacement
 		if _, exists := cfg.Severities["FIXME"]; exists {
 			t.Fatalf("FIXME should not survive repo replacement, but got %v", cfg.Severities["FIXME"])
+		}
+		if cfg.IgnorePaths != nil {
+			t.Fatalf("ignore_paths should not survive repo replacement, got %v", cfg.IgnorePaths)
 		}
 	})
 

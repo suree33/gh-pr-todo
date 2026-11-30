@@ -1,6 +1,5 @@
-// Package todotype provides the default classification for TODO-style
-// comment types. It is the single source of truth for severity and
-// CI-failure policy.
+// Package todotype provides the runtime policy for TODO-style findings:
+// type severity, ignored types, CI failure classification, and reporting filters.
 package todotype
 
 import (

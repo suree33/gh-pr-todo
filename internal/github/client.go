@@ -52,6 +52,7 @@ func NewClient() *Client {
 }
 
 type prMeta struct {
+	BaseRefName    string `json:"baseRefName"`
 	HeadRefOid     string `json:"headRefOid"`
 	HeadRepository struct {
 		NameWithOwner string `json:"nameWithOwner"`
@@ -60,6 +61,9 @@ type prMeta struct {
 		} `json:"owner"`
 		Name string `json:"name"`
 	} `json:"headRepository"`
+	HeadRepositoryOwner struct {
+		Login string `json:"login"`
+	} `json:"headRepositoryOwner"`
 }
 
 // Remote config fetch methods
@@ -94,30 +98,15 @@ func (c *Client) FetchRemoteConfigRefs(repo, pr string) (config.RemoteConfigRefs
 
 	// Get PR info if specified
 	if pr != "" {
-		args := []string{"pr", "view", "--json", "baseRefName,headRefOid,headRepository"}
-		if repo != "" {
-			args = append(args, "-R", repo)
-		}
-		args = append(args, pr)
-		out, _, err := ghExec(args...)
+		prView, err := fetchPRMeta(repo, pr, true)
 		if err != nil {
 			return refs, err
 		}
 
-		var prView struct {
-			BaseRefName    string `json:"baseRefName"`
-			HeadRefOid     string `json:"headRefOid"`
-			HeadRepository struct {
-				NameWithOwner string `json:"nameWithOwner"`
-			} `json:"headRepository"`
-		}
-		if err := json.Unmarshal(out.Bytes(), &prView); err != nil {
-			return refs, err
-		}
 		refs.BaseBranchRef = prView.BaseRefName
 		refs.BaseRepo = refs.DefaultRepo
 		refs.HeadRefOid = prView.HeadRefOid
-		refs.HeadRepo = withHost(host, prView.HeadRepository.NameWithOwner)
+		refs.HeadRepo = withHost(host, prView.headRepositoryNameWithOwner())
 	}
 
 	return refs, nil
@@ -188,10 +177,35 @@ func (m prMeta) headRepositoryNameWithOwner() string {
 	if m.HeadRepository.NameWithOwner != "" {
 		return m.HeadRepository.NameWithOwner
 	}
-	if m.HeadRepository.Owner.Login == "" || m.HeadRepository.Name == "" {
+	owner := m.HeadRepositoryOwner.Login
+	if owner == "" {
+		owner = m.HeadRepository.Owner.Login
+	}
+	if owner == "" || m.HeadRepository.Name == "" {
 		return ""
 	}
-	return m.HeadRepository.Owner.Login + "/" + m.HeadRepository.Name
+	return owner + "/" + m.HeadRepository.Name
+}
+
+func fetchPRMeta(repo, pr string, includeBaseRef bool) (prMeta, error) {
+	fields := "headRefOid,headRepository,headRepositoryOwner"
+	if includeBaseRef {
+		fields = "baseRefName," + fields
+	}
+	args := []string{"pr", "view", "--json", fields}
+	if repo != "" {
+		args = append(args, "-R", repo)
+	}
+	if pr != "" {
+		args = append(args, pr)
+	}
+	var meta prMeta
+	out, _, err := ghExec(args...)
+	if err != nil {
+		return meta, err
+	}
+	err = json.Unmarshal(out.Bytes(), &meta)
+	return meta, err
 }
 
 func (c *Client) FetchDiff(repo, pr string) (string, error) {
@@ -222,20 +236,8 @@ func (c *Client) FetchChangedFileContents(repo, pr, diffOutput string, todoTypes
 	}
 
 	host, _ := splitHostRepo(repo)
-	args := []string{"pr", "view", "--json", "headRefOid,headRepository"}
-	if repo != "" {
-		args = append(args, "-R", repo)
-	}
-	if pr != "" {
-		args = append(args, pr)
-	}
-	stdOut, _, err := ghExec(args...)
+	meta, err := fetchPRMeta(repo, pr, false)
 	if err != nil {
-		return nil, err
-	}
-
-	var meta prMeta
-	if err := json.Unmarshal(stdOut.Bytes(), &meta); err != nil {
 		return nil, err
 	}
 

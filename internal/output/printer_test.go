@@ -2,6 +2,7 @@ package output
 
 import (
 	"bytes"
+	"strings"
 	"testing"
 
 	"github.com/Suree33/gh-pr-todo/pkg/types"
@@ -152,6 +153,46 @@ func TestPrintTODOsSanitizesControlCharsInFilenames(t *testing.T) {
 			got := captureOutput(t, func() { PrintTODOs(todos, tt.groupBy) })
 			if got != tt.want {
 				t.Errorf("output mismatch\n--- want ---\n%q\n--- got ---\n%q", tt.want, got)
+			}
+		})
+	}
+}
+
+func TestPrintTODOsSanitizesControlCharsInComments(t *testing.T) {
+	todos := []types.TODO{
+		{Filename: "x.go", Line: 1, Comment: "// TODO: \x1b[31mred\x1b[0m\t日本語", Type: "TODO"},
+	}
+
+	tests := []struct {
+		name    string
+		groupBy types.GroupBy
+		want    string
+	}{
+		{
+			name:    "GroupByNone",
+			groupBy: types.GroupByNone,
+			want:    "* x.go:1\n  // TODO: \\x1b[31mred\\x1b[0m\\t日本語\n\n",
+		},
+		{
+			name:    "GroupByFile",
+			groupBy: types.GroupByFile,
+			want:    "* x.go\n  1: // TODO: \\x1b[31mred\\x1b[0m\\t日本語\n\n",
+		},
+		{
+			name:    "GroupByType",
+			groupBy: types.GroupByType,
+			want:    "[TODO]\n* x.go:1\n  // TODO: \\x1b[31mred\\x1b[0m\\t日本語\n\n",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := captureOutput(t, func() { PrintTODOs(todos, tt.groupBy) })
+			if got != tt.want {
+				t.Errorf("output mismatch\n--- want ---\n%q\n--- got ---\n%q", tt.want, got)
+			}
+			if strings.Contains(got, "\x1b") || strings.Contains(got, "\t") {
+				t.Errorf("output contains unescaped control characters: %q", got)
 			}
 		})
 	}

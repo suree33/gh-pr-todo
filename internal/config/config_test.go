@@ -312,6 +312,15 @@ func TestParse(t *testing.T) {
 		}
 	})
 
+	t.Run("null ignore_paths entry returns error", func(t *testing.T) {
+		for _, data := range []string{"ignore_paths:\n  -\n", "ignore_paths:\n  - null\n"} {
+			_, err := Parse([]byte(data), "/my/config.yml")
+			if err == nil || !strings.Contains(err.Error(), "ignore_paths entry is empty") {
+				t.Fatalf("Parse(%q) error = %v, want empty ignore_paths entry", data, err)
+			}
+		}
+	})
+
 	t.Run("comment-only and whitespace-only YAML returns empty config", func(t *testing.T) {
 		for _, tc := range []struct {
 			name string

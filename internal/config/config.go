@@ -147,6 +147,17 @@ func validateTopLevelKeys(mapping *yaml.Node, source string, seen map[*yaml.Node
 		default:
 			return fmt.Errorf("%s: unknown config key %q: allowed keys are severity, ignore, ignore_paths", source, keyNode.Value)
 		}
+		if keyNode.Value == "ignore_paths" {
+			valNode := derefAlias(mapping.Content[i+1])
+			if valNode.Kind == yaml.SequenceNode {
+				for _, entry := range valNode.Content {
+					entry = derefAlias(entry)
+					if entry.Tag == "!!null" {
+						return fmt.Errorf("%s: ignore_paths entry is empty", source)
+					}
+				}
+			}
+		}
 	}
 	return nil
 }

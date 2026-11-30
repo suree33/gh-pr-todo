@@ -36,9 +36,6 @@ func NormalizePattern(pattern string) (string, error) {
 	if hasParentSegment(trimmed) {
 		return "", fmt.Errorf("pattern must not contain '..'")
 	}
-	if len(trimmed) > maxPatternLength {
-		return "", fmt.Errorf("pattern is longer than %d bytes", maxPatternLength)
-	}
 	if hasUnescapedBrace(trimmed) {
 		return "", fmt.Errorf("brace alternatives are not supported")
 	}
@@ -50,6 +47,9 @@ func NormalizePattern(pattern string) (string, error) {
 	}
 	if trailingDir {
 		normalized += "/**"
+	}
+	if len(normalized) > maxPatternLength {
+		return "", fmt.Errorf("pattern is longer than %d bytes", maxPatternLength)
 	}
 	if isCatchAll(normalized) {
 		return "", fmt.Errorf("pattern matches every path and would disable detection")

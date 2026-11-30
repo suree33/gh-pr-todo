@@ -33,6 +33,8 @@ func TestNormalizePattern(t *testing.T) {
 		{name: "malformed class", pattern: "vendor/[", wantErr: "malformed glob pattern"},
 		{name: "brace alternatives rejected", pattern: "braces/*.{png,svg}", wantErr: "brace alternatives are not supported"},
 		{name: "overlong pattern rejected", pattern: strings.Repeat("a", maxPatternLength+1), wantErr: "longer than"},
+		{name: "trailing slash expansion limit enforced", pattern: strings.Repeat("a", maxPatternLength-1) + "/", wantErr: "longer than"},
+		{name: "trailing slash expansion boundary accepted", pattern: strings.Repeat("a", maxPatternLength-3) + "/", want: strings.Repeat("a", maxPatternLength-3) + "/**"},
 	}
 
 	for _, tt := range tests {
@@ -122,6 +124,17 @@ func TestMatcherFilter(t *testing.T) {
 			t.Fatalf("Filter() = %#v, want input %#v", got, todos)
 		}
 	})
+}
+
+func TestNewMatcherAcceptsNormalizedBoundaryPattern(t *testing.T) {
+	pattern := strings.Repeat("a", maxPatternLength-3) + "/"
+	normalized, err := NormalizePattern(pattern)
+	if err != nil {
+		t.Fatalf("NormalizePattern() unexpected error: %v", err)
+	}
+	if _, err := NewMatcher([]string{normalized}); err != nil {
+		t.Fatalf("NewMatcher() rejected normalized boundary pattern: %v", err)
+	}
 }
 
 func TestNewMatcher(t *testing.T) {

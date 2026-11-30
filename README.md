@@ -82,7 +82,7 @@ gh pr-todo --ignore NOTE,HACK
 - `--group-by`: Group TODO-style comments by `file` or `type`
 - `--name-only`: Display only names of the files containing TODO-style comments. If both `--name-only` and `--count` are specified, `--name-only` takes precedence
 - `-c, --count`: Display only the number of TODO-style comments
-- `--json`: Display machine-readable JSON with a fixed schema; takes precedence over `--name-only` and `--count`
+- `--json`: Display machine-readable JSON with a fixed schema. If multiple machine-readable flags are specified, `--name-only` takes precedence over `--count`, and `--count` takes precedence over `--json`
 - `--severity LEVEL=TYPE[,TYPE...]`: Override severity for one or more TODO types; repeatable, whitespace-tolerant, and last assignment wins for duplicate types
 - `--ignore TYPE[,TYPE...]`: Ignore specified marker types; repeatable, case-insensitive, whitespace-tolerant. Ignored types are not detected or reported in any mode, including annotations and CI failure counts
 - `-h, --help`: Display help information
@@ -292,7 +292,7 @@ An empty result keeps the same shape:
 }
 ```
 
-`--json` takes precedence over `--name-only` and `--count`. `--group-by` only applies to the default human-readable output. Field selection, `--jq`, and `--template` are intentionally not part of the initial interface.
+If multiple machine-readable flags are specified, `--name-only` takes precedence over `--count`, and `--count` takes precedence over `--json`. `--group-by` only applies to the default human-readable output. Field selection, `--jq`, and `--template` are intentionally not part of the initial interface.
 
 ### Example Output
 

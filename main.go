@@ -85,12 +85,12 @@ func main() {
 
 	gha := isGitHubActions()
 	var result runResult
-	switch {
-	case opts.isJSON:
+	switch selectOutputMode(opts) {
+	case outputModeJSON:
 		result, err = runJSON(fetcher, opts.repo, opts.pr, policy)
-	case opts.nameOnly:
+	case outputModeNameOnly:
 		result, err = runNameOnly(fetcher, opts.repo, opts.pr, policy)
-	case opts.isCount:
+	case outputModeCount:
 		result, err = runCount(fetcher, opts.repo, opts.pr, policy)
 	default:
 		result, err = runMain(fetcher, opts.repo, opts.pr, opts.groupBy, gha, policy)
@@ -99,6 +99,28 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 	}
 	os.Exit(exitCode(err, result.ciFailingCount, isCI(), opts.noCIFail))
+}
+
+type outputMode int
+
+const (
+	outputModeDefault outputMode = iota
+	outputModeJSON
+	outputModeNameOnly
+	outputModeCount
+)
+
+func selectOutputMode(opts cliOptions) outputMode {
+	switch {
+	case opts.nameOnly:
+		return outputModeNameOnly
+	case opts.isCount:
+		return outputModeCount
+	case opts.isJSON:
+		return outputModeJSON
+	default:
+		return outputModeDefault
+	}
 }
 
 type cliOptions struct {
@@ -327,9 +349,9 @@ func printUsageTo(w io.Writer, fs *pflag.FlagSet) {
 	fmt.Fprintf(w, "  %s\n", "                 Implies CI=true; --no-ci-fail suppresses error-level exits.")
 	fmt.Fprintf(w, "  %s\n\n", "                 Only emitted in the default mode; --count, --name-only, and --json stay machine-readable.")
 	fmt.Fprintf(w, "%s\n", output.Bold("OUTPUT MODES"))
-	fmt.Fprintf(w, "  %s\n", "--json takes precedence over --name-only and --count. If --name-only and")
-	fmt.Fprintf(w, "  %s\n", "--count are both specified, --name-only takes precedence. --group-by only")
-	fmt.Fprintf(w, "  %s\n\n", "applies to the default human-readable output.")
+	fmt.Fprintf(w, "  %s\n", "If multiple machine-readable flags are specified, --name-only takes precedence")
+	fmt.Fprintf(w, "  %s\n", "over --count, and --count takes precedence over --json. --group-by only applies")
+	fmt.Fprintf(w, "  %s\n\n", "to the default human-readable output.")
 	fmt.Fprintf(w, "%s\n", output.Bold("SEVERITY OVERRIDES"))
 	fmt.Fprintf(w, "  %s\n", "Use --severity LEVEL=TYPE[,TYPE...] to override severities.")
 	fmt.Fprintf(w, "  %s\n", "Affects workflow annotation levels and CI exits for error-level types.")

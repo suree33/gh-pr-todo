@@ -810,6 +810,27 @@ func TestRunFunctionsReturnZeroOnError(t *testing.T) {
 	})
 }
 
+func TestSelectOutputMode(t *testing.T) {
+	tests := []struct {
+		name string
+		opts cliOptions
+		want outputMode
+	}{
+		{name: "default", opts: cliOptions{}, want: outputModeDefault},
+		{name: "json", opts: cliOptions{isJSON: true}, want: outputModeJSON},
+		{name: "count beats json", opts: cliOptions{isJSON: true, isCount: true}, want: outputModeCount},
+		{name: "name-only beats count and json", opts: cliOptions{isJSON: true, isCount: true, nameOnly: true}, want: outputModeNameOnly},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := selectOutputMode(tt.opts); got != tt.want {
+				t.Fatalf("selectOutputMode() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestPrintUsage(t *testing.T) {
 	originalCommandLine := pflag.CommandLine
 	pflag.CommandLine = pflag.NewFlagSet("gh pr-todo", pflag.ContinueOnError)
@@ -869,7 +890,7 @@ func TestPrintUsage(t *testing.T) {
 		"By default, no built-in",
 		"keyword maps to error-level",
 		"OUTPUT MODES",
-		"--json takes precedence over --name-only and --count.",
+		"--count takes precedence over --json",
 		"SEVERITY OVERRIDES",
 		"LEVEL=TYPE[,TYPE...]",
 		"workflow annotation levels and CI exits",

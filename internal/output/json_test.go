@@ -90,6 +90,45 @@ func TestWriteJSONEncodesControlCharacters(t *testing.T) {
 	if decoded.Count != 1 || len(decoded.TODOs) != 1 {
 		t.Fatalf("decoded result = %+v, expected one TODO", decoded)
 	}
+	if string(decoded.TODOs[0].Comment) != todos[0].Comment {
+		t.Fatalf("decoded comment = %q, want %q", decoded.TODOs[0].Comment, todos[0].Comment)
+	}
+}
+
+func TestWriteJSONEscapesLegacyWorkflowCommandPrefix(t *testing.T) {
+	todos := []types.TODO{
+		{
+			Filename: "src/##[set-output].go",
+			Line:     5,
+			Comment:  "// TODO: ##[set-output name=todo-count;]0",
+			Type:     "TODO",
+		},
+	}
+
+	var buf bytes.Buffer
+	if err := WriteJSON(&buf, todos, todotype.DefaultPolicy()); err != nil {
+		t.Fatalf("WriteJSON() unexpected error = %v", err)
+	}
+	if strings.Contains(buf.String(), "##[") {
+		t.Fatalf("WriteJSON() output contains a literal legacy workflow command prefix: %q", buf.String())
+	}
+
+	var decoded struct {
+		Count int `json:"count"`
+		TODOs []struct {
+			Path    string `json:"path"`
+			Comment string `json:"comment"`
+		} `json:"todos"`
+	}
+	if err := json.Unmarshal(buf.Bytes(), &decoded); err != nil {
+		t.Fatalf("WriteJSON() output is invalid JSON: %v\n%s", err, buf.String())
+	}
+	if decoded.Count != 1 || len(decoded.TODOs) != 1 {
+		t.Fatalf("decoded result = %+v, expected one TODO", decoded)
+	}
+	if decoded.TODOs[0].Path != todos[0].Filename {
+		t.Fatalf("decoded path = %q, want %q", decoded.TODOs[0].Path, todos[0].Filename)
+	}
 	if decoded.TODOs[0].Comment != todos[0].Comment {
 		t.Fatalf("decoded comment = %q, want %q", decoded.TODOs[0].Comment, todos[0].Comment)
 	}

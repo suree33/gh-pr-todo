@@ -1,6 +1,7 @@
 package output
 
 import (
+	"bytes"
 	"encoding/json"
 	"io"
 
@@ -8,12 +9,23 @@ import (
 	"github.com/Suree33/gh-pr-todo/pkg/types"
 )
 
+// workflowCommandSafeString prevents literal legacy workflow command prefixes in Actions logs without changing the decoded JSON value.
+type workflowCommandSafeString string
+
+func (s workflowCommandSafeString) MarshalJSON() ([]byte, error) {
+	encoded, err := json.Marshal(string(s))
+	if err != nil {
+		return nil, err
+	}
+	return bytes.ReplaceAll(encoded, []byte("##["), []byte(`#\u0023[`)), nil
+}
+
 type jsonTODO struct {
-	Type     string `json:"type"`
-	Severity string `json:"severity"`
-	Path     string `json:"path"`
-	Line     int    `json:"line"`
-	Comment  string `json:"comment"`
+	Type     workflowCommandSafeString `json:"type"`
+	Severity workflowCommandSafeString `json:"severity"`
+	Path     workflowCommandSafeString `json:"path"`
+	Line     int                       `json:"line"`
+	Comment  workflowCommandSafeString `json:"comment"`
 }
 
 type jsonResult struct {
@@ -26,11 +38,11 @@ func WriteJSON(w io.Writer, todos []types.TODO, policy todotype.Policy) error {
 	items := make([]jsonTODO, 0, len(todos))
 	for _, todo := range todos {
 		items = append(items, jsonTODO{
-			Type:     todo.Type,
-			Severity: string(policy.SeverityFor(todo.Type)),
-			Path:     todo.Filename,
+			Type:     workflowCommandSafeString(todo.Type),
+			Severity: workflowCommandSafeString(policy.SeverityFor(todo.Type)),
+			Path:     workflowCommandSafeString(todo.Filename),
 			Line:     todo.Line,
-			Comment:  todo.Comment,
+			Comment:  workflowCommandSafeString(todo.Comment),
 		})
 	}
 

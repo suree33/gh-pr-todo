@@ -67,6 +67,31 @@ type fileChange struct {
 	addedRanges []lineRange
 }
 
+// parseDiffDestPath extracts and normalizes the destination path from a unified
+// diff "+++ " header line, handling Git's C-style quoting and trailing tab separator.
+func parseDiffDestPath(line string) (string, bool) {
+	raw, ok := strings.CutPrefix(line, "+++ ")
+	if !ok {
+		return "", false
+	}
+	raw = strings.TrimSuffix(raw, "\r")
+	if idx := strings.IndexByte(raw, '\t'); idx >= 0 {
+		raw = raw[:idx]
+	}
+	if strings.HasPrefix(raw, `"`) {
+		unquoted, err := strconv.Unquote(raw)
+		if err != nil {
+			return "", false
+		}
+		raw = unquoted
+	}
+	after, ok := strings.CutPrefix(raw, "b/")
+	if !ok || after == "" {
+		return "", false
+	}
+	return path.Clean(after), true
+}
+
 // ParseDiff extracts TODO comments from git diff output using regex.
 // Uses the default built-in TODO marker types.
 func ParseDiff(diffOutput string) []types.TODO {
@@ -88,17 +113,25 @@ func ParseDiffWithTypes(diffOutput string, todoTypes []string) []types.TODO {
 		if strings.HasPrefix(line, "diff --git ") {
 			currentFile = ""
 			inHunk = false
-		} else if after, ok := strings.CutPrefix(line, "+++ b/"); ok && !inHunk {
-			currentFile = path.Clean(after)
+		} else if !inHunk && strings.HasPrefix(line, "+++ ") {
+			if p, ok := parseDiffDestPath(line); ok {
+				currentFile = p
+			} else {
+				currentFile = ""
+			}
 		} else if strings.HasPrefix(line, "@@") {
 			if matches := hunkRegex.FindStringSubmatch(line); len(matches) > 1 {
 				if startLine, err := strconv.Atoi(matches[1]); err == nil {
 					lineNumber = startLine - 1
+					inHunk = true
 				}
 			}
-			inHunk = true
-		} else if after, ok := strings.CutPrefix(line, "+"); ok {
+		} else if inHunk && strings.HasPrefix(line, "+") {
 			lineNumber++
+			if currentFile == "" {
+				continue
+			}
+			after := strings.TrimPrefix(line, "+")
 			if matches := re.FindStringSubmatch(after); len(matches) > 2 {
 				todos = append(todos, types.TODO{
 					Filename: currentFile,
@@ -107,7 +140,7 @@ func ParseDiffWithTypes(diffOutput string, todoTypes []string) []types.TODO {
 					Type:     strings.ToUpper(matches[2]),
 				})
 			}
-		} else if strings.HasPrefix(line, " ") {
+		} else if inHunk && strings.HasPrefix(line, " ") {
 			lineNumber++
 		}
 	}
@@ -123,13 +156,15 @@ func ExtractChangedPaths(diffOutput string) []string {
 		if strings.HasPrefix(line, "diff --git ") {
 			inHunk = false
 		} else if strings.HasPrefix(line, "@@") {
-			inHunk = true
-		}
-		if after, ok := strings.CutPrefix(line, "+++ b/"); ok && !inHunk {
-			p := path.Clean(after)
-			if _, exists := seen[p]; !exists {
-				seen[p] = struct{}{}
-				paths = append(paths, p)
+			if hunkRegex.MatchString(line) {
+				inHunk = true
+			}
+		} else if !inHunk {
+			if p, ok := parseDiffDestPath(line); ok {
+				if _, exists := seen[p]; !exists {
+					seen[p] = struct{}{}
+					paths = append(paths, p)
+				}
 			}
 		}
 	}
@@ -153,10 +188,16 @@ func ExtractPathsRequiringContents(diffOutput string, todoTypes []string) []stri
 			currentFile = ""
 			inHunk = false
 		case strings.HasPrefix(line, "@@"):
-			inHunk = true
+			if hunkRegex.MatchString(line) {
+				inHunk = true
+			}
 		case !inHunk:
-			if after, ok := strings.CutPrefix(line, "+++ b/"); ok {
-				currentFile = path.Clean(after)
+			if strings.HasPrefix(line, "+++ ") {
+				if p, ok := parseDiffDestPath(line); ok {
+					currentFile = p
+				} else {
+					currentFile = ""
+				}
 			}
 		case strings.HasPrefix(line, "+"):
 			after := strings.TrimPrefix(line, "+")
@@ -184,12 +225,19 @@ func extractFileChanges(diffOutput string) []fileChange {
 
 	for _, line := range lines {
 		if strings.HasPrefix(line, "diff --git ") {
-			inHunk = false
-		} else if after, ok := strings.CutPrefix(line, "+++ b/"); ok && !inHunk {
 			if current != nil {
 				changes = append(changes, *current)
+				current = nil
 			}
-			current = &fileChange{path: path.Clean(after)}
+			inHunk = false
+		} else if !inHunk && strings.HasPrefix(line, "+++ ") {
+			if current != nil {
+				changes = append(changes, *current)
+				current = nil
+			}
+			if p, ok := parseDiffDestPath(line); ok {
+				current = &fileChange{path: p}
+			}
 		} else if strings.HasPrefix(line, "@@") {
 			if matches := hunkRegex.FindStringSubmatch(line); len(matches) > 1 {
 				if startLine, err := strconv.Atoi(matches[1]); err == nil {

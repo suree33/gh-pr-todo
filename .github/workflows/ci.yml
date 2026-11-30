@@ -79,7 +79,9 @@ jobs:
       - *checkout
 
       - name: Actionlint
-        run: docker run --rm -v "$(pwd):$(pwd)" -w "$(pwd)" rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 -color
+        run: |
+          docker build --tag gh-pr-todo-actionlint .github/actionlint
+          docker run --rm -v "$(pwd):$(pwd)" -w "$(pwd)" gh-pr-todo-actionlint -color
 
   pr-todo:
     name: PR TODO Check

@@ -15,3 +15,7 @@ updates:
       default-days: 7
     schedule:
       interval: daily
+  - package-ecosystem: docker
+    directory: /.github/actionlint
+    schedule:
+      interval: daily

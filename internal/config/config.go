@@ -102,7 +102,7 @@ func validateTopLevelKeys(mapping *yaml.Node, source string, seen map[*yaml.Node
 
 	for i := 0; i+1 < len(mapping.Content); i += 2 {
 		keyNode := derefAlias(mapping.Content[i])
-		if keyNode.Tag == "!!merge" {
+		if keyNode.Kind == yaml.ScalarNode && keyNode.Tag == "!!merge" {
 			valNode := derefAlias(mapping.Content[i+1])
 			switch valNode.Kind {
 			case yaml.MappingNode:

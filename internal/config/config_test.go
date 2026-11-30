@@ -389,6 +389,17 @@ func TestParse(t *testing.T) {
 			t.Fatalf("Parse() error = %q, expected 'unknown config key'", got)
 		}
 	})
+
+	t.Run("aliased sequence tagged merge as key returns error without panicking", func(t *testing.T) {
+		data := []byte("severity:\n  error:\n    - &x !!merge [TODO]\n*x:\n  foo: bar\n")
+		_, err := Parse(data, "test.yml")
+		if err == nil {
+			t.Fatal("Parse() expected error for non-scalar merge-tagged key, got nil")
+		}
+		if !strings.Contains(err.Error(), "invalid non-string config key") {
+			t.Fatalf("Parse() error = %q, expected 'invalid non-string config key'", err.Error())
+		}
+	})
 }
 
 func TestDefaultConfigYAMLParsesToRuntimeDefaults(t *testing.T) {

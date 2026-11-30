@@ -13,7 +13,7 @@ A GitHub CLI extension that extracts TODO-style comments from pull request diffs
 - **Configurable Marker Policy**: Customize marker types, severities, and ignored types with CLI flags or YAML config
 - **Config Initialization**: Create project or global config files with `gh pr-todo init`
 - **CI and GitHub Actions Support**: Emit workflow annotations and fail CI only for marker types configured as `error`
-- **Flexible Output**: Colorized output with grouping, file-name-only, and count-only modes
+- **Flexible Output**: Colorized output with grouping, file-name-only, count-only, and machine-readable JSON modes
 
 ## Installation
 
@@ -61,6 +61,9 @@ gh pr-todo --name-only
 # Display only the number of TODO-style comments
 gh pr-todo -c
 
+# Display machine-readable JSON output
+gh pr-todo --json
+
 # Group TODO-style comments by file (or type)
 gh pr-todo --group-by file
 
@@ -79,6 +82,7 @@ gh pr-todo --ignore NOTE,HACK
 - `--group-by`: Group TODO-style comments by `file` or `type`
 - `--name-only`: Display only names of the files containing TODO-style comments. If both `--name-only` and `--count` are specified, `--name-only` takes precedence
 - `-c, --count`: Display only the number of TODO-style comments
+- `--json`: Display machine-readable JSON with a fixed schema; takes precedence over `--name-only` and `--count`
 - `--severity LEVEL=TYPE[,TYPE...]`: Override severity for one or more TODO types; repeatable, whitespace-tolerant, and last assignment wins for duplicate types
 - `--ignore TYPE[,TYPE...]`: Ignore specified marker types; repeatable, case-insensitive, whitespace-tolerant. Ignored types are not detected or reported in any mode, including annotations and CI failure counts
 - `-h, --help`: Display help information
@@ -184,6 +188,7 @@ The `ignore` config key lists marker types to exclude entirely from detection. I
 - Default output
 - `--count`
 - `--name-only`
+- `--json`
 - `--group-by file` or `--group-by type`
 - GitHub Actions annotations
 - CI failure counts
@@ -243,7 +248,51 @@ Annotations reflect the resolved severity of each keyword and are independent of
 
 Each annotation is anchored to the file and line of the TODO, with the keyword used as the annotation title. Regular human-readable output is still printed, and the spinner is suppressed to keep Actions logs clean.
 
-Workflow commands are only emitted in the default mode. The machine-readable modes `--count` and `--name-only` keep their plain output unchanged so that `count=$(gh pr-todo --count)` and similar shell pipelines stay reliable in Actions.
+Workflow commands are only emitted in the default mode. The machine-readable modes `--count`, `--name-only`, and `--json` keep their output unchanged so that `count=$(gh pr-todo --count)` and similar shell pipelines stay reliable in Actions.
+
+### JSON Output
+
+`--json` writes a fixed machine-readable schema to stdout. JSON mode does not print spinners, colors, workflow annotations, or other human-oriented output to stdout; warnings and errors may still be written to stderr.
+
+```bash
+gh pr-todo 123 --json
+```
+
+```json
+{
+  "count": 1,
+  "todos": [
+    {
+      "type": "TODO",
+      "severity": "notice",
+      "path": "src/example.ts",
+      "line": 42,
+      "comment": "// TODO: Remove this workaround after ISSUE-123 is fixed"
+    }
+  ]
+}
+```
+
+Schema:
+
+- `count`: Number of detected TODO-style comments after applying the resolved ignore and severity policy
+- `todos`: Findings in scan order
+  - `type`: Marker type such as `TODO` or `FIXME`
+  - `severity`: Resolved annotation severity (`notice`, `warning`, or `error`)
+  - `path`: File path in the pull request head
+  - `line`: 1-based line number in `path`
+  - `comment`: Full matched comment text, including the comment marker
+
+An empty result keeps the same shape:
+
+```json
+{
+  "count": 0,
+  "todos": []
+}
+```
+
+`--json` takes precedence over `--name-only` and `--count`. `--group-by` only applies to the default human-readable output. Field selection, `--jq`, and `--template` are intentionally not part of the initial interface.
 
 ### Example Output
 
@@ -385,6 +434,7 @@ go build -o gh-pr-todo .
 │   ├── github/
 │   │   └── client.go    # GitHub API client (diffs, file contents, remote config)
 │   ├── output/
+│   │   ├── json.go      # Machine-readable JSON output
 │   │   ├── printer.go   # Terminal output rendering
 │   │   └── workflow.go  # GitHub Actions annotation commands
 │   └── parser.go        # Diff parsing logic (Tree-sitter + regex)

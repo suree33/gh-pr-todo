@@ -31,6 +31,8 @@ func TestNormalizePattern(t *testing.T) {
 		{name: "catch all star", pattern: "**/*", wantErr: "matches every path"},
 		{name: "catch all repeated doublestar", pattern: "**/**", wantErr: "matches every path"},
 		{name: "malformed class", pattern: "vendor/[", wantErr: "malformed glob pattern"},
+		{name: "brace alternatives rejected", pattern: "braces/*.{png,svg}", wantErr: "brace alternatives are not supported"},
+		{name: "overlong pattern rejected", pattern: strings.Repeat("a", maxPatternLength+1), wantErr: "longer than"},
 	}
 
 	for _, tt := range tests {
@@ -58,7 +60,6 @@ func TestMatcherExcluded(t *testing.T) {
 		"**/*.generated.go",
 		"docs/examples/",
 		"exact/file.go",
-		"braces/*.{png,svg}",
 	})
 	if err != nil {
 		t.Fatalf("NewMatcher() unexpected error: %v", err)
@@ -68,6 +69,7 @@ func TestMatcherExcluded(t *testing.T) {
 		path string
 		want bool
 	}{
+		{path: "vendor", want: false},
 		{path: "vendor/lib.go", want: true},
 		{path: "vendor/nested/lib.go", want: true},
 		{path: "src/vendor/lib.go", want: false},
@@ -79,9 +81,6 @@ func TestMatcherExcluded(t *testing.T) {
 		{path: "docs/other/todo.md", want: false},
 		{path: "exact/file.go", want: true},
 		{path: "exact/file.go/child.go", want: false},
-		{path: "braces/icon.png", want: true},
-		{path: "braces/icon.svg", want: true},
-		{path: "braces/icon.jpg", want: false},
 		{path: "", want: false},
 	}
 
@@ -140,6 +139,13 @@ func TestNewMatcher(t *testing.T) {
 		_, err := NewMatcher([]string{"vendor/["})
 		if err == nil || !strings.Contains(err.Error(), "vendor/[") {
 			t.Fatalf("NewMatcher() error = %v, want original pattern", err)
+		}
+	})
+
+	t.Run("too many patterns rejected", func(t *testing.T) {
+		_, err := NewMatcher(make([]string, maxPatterns+1))
+		if err == nil || !strings.Contains(err.Error(), "too many path exclusion patterns") {
+			t.Fatalf("NewMatcher() error = %v, want pattern count limit", err)
 		}
 	})
 }

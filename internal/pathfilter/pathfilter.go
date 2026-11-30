@@ -16,6 +16,11 @@ type Matcher struct {
 	patterns []string
 }
 
+const (
+	maxPatternLength = 512
+	maxPatterns      = 256
+)
+
 // NormalizePattern validates and normalizes one repository-relative glob pattern.
 func NormalizePattern(pattern string) (string, error) {
 	trimmed := strings.TrimSpace(pattern)
@@ -30,6 +35,12 @@ func NormalizePattern(pattern string) (string, error) {
 	}
 	if hasParentSegment(trimmed) {
 		return "", fmt.Errorf("pattern must not contain '..'")
+	}
+	if len(trimmed) > maxPatternLength {
+		return "", fmt.Errorf("pattern is longer than %d bytes", maxPatternLength)
+	}
+	if hasUnescapedBrace(trimmed) {
+		return "", fmt.Errorf("brace alternatives are not supported")
 	}
 
 	trailingDir := strings.HasSuffix(trimmed, "/")
@@ -51,6 +62,9 @@ func NormalizePattern(pattern string) (string, error) {
 
 // NewMatcher validates patterns and returns a matcher for them.
 func NewMatcher(patterns []string) (Matcher, error) {
+	if len(patterns) > maxPatterns {
+		return Matcher{}, fmt.Errorf("too many path exclusion patterns: %d exceeds the limit of %d", len(patterns), maxPatterns)
+	}
 	normalized := make([]string, 0, len(patterns))
 	seen := make(map[string]bool, len(patterns))
 	for _, pattern := range patterns {
@@ -81,6 +95,9 @@ func (m Matcher) Excluded(filename string) bool {
 	}
 	name := path.Clean(filename)
 	for _, pattern := range m.patterns {
+		if strings.HasSuffix(pattern, "/**") && name == strings.TrimSuffix(pattern, "/**") {
+			continue
+		}
 		if doublestar.MatchUnvalidated(pattern, name) {
 			return true
 		}
@@ -106,6 +123,24 @@ func (m Matcher) Filter(todos []types.TODO) []types.TODO {
 func hasParentSegment(pattern string) bool {
 	for _, segment := range strings.Split(pattern, "/") {
 		if segment == ".." {
+			return true
+		}
+	}
+	return false
+}
+
+func hasUnescapedBrace(pattern string) bool {
+	escaped := false
+	for _, r := range pattern {
+		if escaped {
+			escaped = false
+			continue
+		}
+		if r == '\\' {
+			escaped = true
+			continue
+		}
+		if r == '{' || r == '}' {
 			return true
 		}
 	}

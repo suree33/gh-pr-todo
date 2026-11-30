@@ -231,7 +231,7 @@ The `ignore_paths` config key lists repository-relative glob patterns for files 
 - GitHub Actions annotations
 - CI failure counts
 
-Patterns are matched against the diff's destination paths and use slash-separated glob semantics: `*` and `?` do not cross `/`, `**` crosses directories, and brace alternatives such as `*.{png,svg}` are supported. Matching is case-sensitive. `*.go` matches only root-level Go files; use `**/*.go` for Go files at any depth. A trailing slash selects the directory's contents, so `docs/examples/` is equivalent to `docs/examples/**`. Empty, absolute, parent-traversing, malformed, and catch-all patterns (`**`, `**/*`, `**/**`) are rejected with an error that names the pattern and its source.
+Patterns are matched against the diff's destination paths and use slash-separated glob semantics: `*` and `?` do not cross `/`, and `**` crosses directories. Brace expansion is not supported; unescaped `{` and `}` are rejected so pattern matching stays bounded for untrusted pull-request config. Matching is case-sensitive. `*.go` matches only root-level Go files; use `**/*.go` for Go files at any depth. A trailing slash selects the directory's contents, so `docs/examples/` is equivalent to `docs/examples/**` without also excluding a file named `docs/examples`. Empty, absolute, parent-traversing, malformed, overlong, and catch-all patterns (`**`, `**/*`, `**/**`) are rejected with an error that names the pattern and its source. At most 256 patterns of up to 512 bytes each are accepted.
 
 Example:
 
@@ -243,7 +243,7 @@ ignore_paths:
   - docs/examples/
 ```
 
-Use the repeatable CLI `--ignore-path` flag to extend configured path rules temporarily. Unlike `--ignore`, commas are not separators because brace alternatives can contain commas:
+Use the repeatable CLI `--ignore-path` flag to extend configured path rules temporarily. Unlike `--ignore`, commas are not separators; each flag value is one literal pattern:
 
 ```bash
 gh pr-todo --ignore-path 'vendor/**' --ignore-path '**/*.generated.go'

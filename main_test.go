@@ -1418,11 +1418,11 @@ func TestIgnoredPathsExcludeFromOutput(t *testing.T) {
 func TestIgnorePathFlag(t *testing.T) {
 	t.Run("comma is part of one pattern", func(t *testing.T) {
 		f := newIgnorePathFlag()
-		if err := f.Set("vendor/{generated,vendored}/**"); err != nil {
+		if err := f.Set("fixtures/a,b/**"); err != nil {
 			t.Fatalf("Set() unexpected error: %v", err)
 		}
-		if len(f.patterns) != 1 || f.patterns[0] != "vendor/{generated,vendored}/**" {
-			t.Fatalf("patterns = %v, want one literal brace pattern", f.patterns)
+		if len(f.patterns) != 1 || f.patterns[0] != "fixtures/a,b/**" {
+			t.Fatalf("patterns = %v, want one literal comma pattern", f.patterns)
 		}
 	})
 

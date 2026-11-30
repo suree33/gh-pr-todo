@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/Suree33/gh-pr-todo/internal/config"
+	"github.com/Suree33/gh-pr-todo/internal/pathfilter"
 	"github.com/Suree33/gh-pr-todo/internal/todotype"
 )
 
@@ -19,11 +20,12 @@ type Target struct {
 
 // Options contains the inputs required to resolve a ready-to-use TODO policy.
 type Options struct {
-	Target        Target
-	CWD           string
-	UserConfigDir string
-	CLISeverities map[string]todotype.Severity
-	CLIIgnored    []string
+	Target         Target
+	CWD            string
+	UserConfigDir  string
+	CLISeverities  map[string]todotype.Severity
+	CLIIgnored     []string
+	CLIIgnorePaths []string
 }
 
 // ResolveTarget determines whether config should be loaded locally or from a
@@ -83,7 +85,15 @@ func Resolve(fetcher config.RemoteConfigFetcher, opts Options) (todotype.Policy,
 		policy = policy.WithIgnoredTypes(ignored)
 	}
 
-	return policy, nil
+	ignorePaths := make([]string, 0, len(cfg.IgnorePaths)+len(opts.CLIIgnorePaths))
+	ignorePaths = append(ignorePaths, cfg.IgnorePaths...)
+	ignorePaths = append(ignorePaths, opts.CLIIgnorePaths...)
+	pathMatcher, err := pathfilter.NewMatcher(ignorePaths)
+	if err != nil {
+		return todotype.Policy{}, err
+	}
+
+	return policy.WithPathMatcher(pathMatcher), nil
 }
 
 func loadConfig(fetcher config.RemoteConfigFetcher, opts Options) (config.Config, error) {

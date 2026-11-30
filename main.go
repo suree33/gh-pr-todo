@@ -11,6 +11,7 @@ import (
 	ghclient "github.com/Suree33/gh-pr-todo/internal/github"
 	"github.com/Suree33/gh-pr-todo/internal/initcmd"
 	"github.com/Suree33/gh-pr-todo/internal/output"
+	"github.com/Suree33/gh-pr-todo/internal/pathfilter"
 	"github.com/Suree33/gh-pr-todo/internal/policyresolve"
 	"github.com/Suree33/gh-pr-todo/internal/todotype"
 	"github.com/Suree33/gh-pr-todo/pkg/types"
@@ -19,7 +20,7 @@ import (
 	"github.com/spf13/pflag"
 )
 
-func registerFlags(fs *pflag.FlagSet, repo *string, nameOnly, isCount, isHelp, noCIFail *bool, groupBy *types.GroupBy, sevFlag *severityFlag, ignoreFlag *ignoreFlag) {
+func registerFlags(fs *pflag.FlagSet, repo *string, nameOnly, isCount, isHelp, noCIFail *bool, groupBy *types.GroupBy, sevFlag *severityFlag, ignoreFlag *ignoreFlag, ignorePathFlag *ignorePathFlag) {
 	fs.StringVarP(repo, "repo", "R", "", "Select another repository using the [HOST/]OWNER/REPO format; requires a PR number, URL, or branch argument")
 	fs.BoolVar(nameOnly, "name-only", false, "Display only names of the files containing TODO-style comments; takes precedence over --count")
 	fs.BoolVarP(isCount, "count", "c", false, "Display only the number of TODO-style comments")
@@ -28,6 +29,7 @@ func registerFlags(fs *pflag.FlagSet, repo *string, nameOnly, isCount, isHelp, n
 	fs.Var(groupBy, "group-by", "Group TODO-style comments by: \"file\" or \"type\"")
 	fs.Var(sevFlag, "severity", "Override severity for one or more TODO types. Format: LEVEL=TYPE[,TYPE...] (e.g. --severity warning=TODO,HACK)")
 	fs.Var(ignoreFlag, "ignore", "Ignore specified TODO marker types (comma-separated, repeatable). These types are not detected or reported. Example: --ignore NOTE,HACK")
+	fs.Var(ignorePathFlag, "ignore-path", "Ignore files matching a repository-relative glob pattern (repeatable, extends ignore_paths). Example: --ignore-path 'vendor/**'")
 }
 
 func main() {
@@ -67,11 +69,12 @@ func main() {
 
 	fetcher := ghclient.NewClient()
 	policy, err := policyresolve.Resolve(fetcher, policyresolve.Options{
-		Target:        target,
-		CWD:           cwd,
-		UserConfigDir: userConfigDir,
-		CLISeverities: opts.sevFlag.assignments,
-		CLIIgnored:    opts.ignFlag.types,
+		Target:         target,
+		CWD:            cwd,
+		UserConfigDir:  userConfigDir,
+		CLISeverities:  opts.sevFlag.assignments,
+		CLIIgnored:     opts.ignFlag.types,
+		CLIIgnorePaths: opts.ignPathFlag.patterns,
 	})
 	if err != nil {
 		if target.UseRemote {
@@ -99,14 +102,15 @@ func main() {
 }
 
 type cliOptions struct {
-	repo     string
-	pr       string
-	nameOnly bool
-	isCount  bool
-	noCIFail bool
-	groupBy  types.GroupBy
-	sevFlag  *severityFlag
-	ignFlag  *ignoreFlag
+	repo        string
+	pr          string
+	nameOnly    bool
+	isCount     bool
+	noCIFail    bool
+	groupBy     types.GroupBy
+	sevFlag     *severityFlag
+	ignFlag     *ignoreFlag
+	ignPathFlag *ignorePathFlag
 }
 
 func parseCLIArgs(args []string, out, errOut io.Writer) (cliOptions, int, bool) {
@@ -116,12 +120,13 @@ func parseCLIArgs(args []string, out, errOut io.Writer) (cliOptions, int, bool) 
 	fs.SetOutput(io.Discard)
 
 	opts := cliOptions{
-		groupBy: types.GroupByNone,
-		sevFlag: newSeverityFlag(),
-		ignFlag: newIgnoreFlag(),
+		groupBy:     types.GroupByNone,
+		sevFlag:     newSeverityFlag(),
+		ignFlag:     newIgnoreFlag(),
+		ignPathFlag: newIgnorePathFlag(),
 	}
 	var isHelp bool
-	registerFlags(fs, &opts.repo, &opts.nameOnly, &opts.isCount, &isHelp, &opts.noCIFail, &opts.groupBy, opts.sevFlag, opts.ignFlag)
+	registerFlags(fs, &opts.repo, &opts.nameOnly, &opts.isCount, &isHelp, &opts.noCIFail, &opts.groupBy, opts.sevFlag, opts.ignFlag, opts.ignPathFlag)
 
 	if err := fs.Parse(args); err != nil {
 		fmt.Fprintln(errOut, err)
@@ -250,6 +255,31 @@ func (f *ignoreFlag) Set(val string) error {
 
 func (f *ignoreFlag) Type() string { return "ignore" }
 
+// ignorePathFlag accumulates repeatable --ignore-path glob values. Each value
+// is one literal pattern; unlike --ignore, commas are not separators.
+type ignorePathFlag struct {
+	patterns []string
+}
+
+func newIgnorePathFlag() *ignorePathFlag {
+	return &ignorePathFlag{}
+}
+
+func (f *ignorePathFlag) String() string {
+	return strings.Join(f.patterns, ",")
+}
+
+func (f *ignorePathFlag) Set(val string) error {
+	normalized, err := pathfilter.NormalizePattern(val)
+	if err != nil {
+		return fmt.Errorf("invalid --ignore-path %q: %w", val, err)
+	}
+	f.patterns = append(f.patterns, normalized)
+	return nil
+}
+
+func (f *ignorePathFlag) Type() string { return "ignore-path" }
+
 // newRunResult computes a runResult from a TODO slice using the given policy.
 func newRunResult(todos []types.TODO, policy todotype.Policy) runResult {
 	return runResult{
@@ -333,27 +363,36 @@ func printUsageTo(w io.Writer, fs *pflag.FlagSet) {
 	fmt.Fprintf(w, "  %s\n", "Ignored types are not parsed or reported in any mode (default output,")
 	fmt.Fprintf(w, "  %s\n", "--count, --name-only, --group-by, annotations, CI failure counts).")
 	fmt.Fprintf(w, "  %s\n\n", "Example: --ignore NOTE,HACK")
+	fmt.Fprintf(w, "%s\n", output.Bold("IGNORE PATHS"))
+	fmt.Fprintf(w, "  %s\n", "Use --ignore-path PATTERN to exclude files matching a repository-relative glob.")
+	fmt.Fprintf(w, "  %s\n", "Repeatable; each value is one pattern and commas are not separators.")
+	fmt.Fprintf(w, "  %s\n", "Extends configured ignore_paths and affects every output mode, annotations,")
+	fmt.Fprintf(w, "  %s\n\n", "and CI failure counts. Example: --ignore-path 'vendor/**'")
 	fmt.Fprintf(w, "%s\n", output.Bold("CONFIGURATION"))
-	fmt.Fprintf(w, "  %s\n", "Severity overrides and ignored types can be configured in YAML config files.")
+	fmt.Fprintf(w, "  %s\n", "Severity overrides, ignored types, and ignored paths can be configured in YAML config files.")
 	fmt.Fprintf(w, "  %s\n", "Configured custom types are detected alongside the built-in markers.")
 	fmt.Fprintf(w, "  %s\n", "Schema:")
 	fmt.Fprintf(w, "  %s\n", "  severity:")
 	fmt.Fprintf(w, "  %s\n", "    notice|warning|error: [TYPE...]")
 	fmt.Fprintf(w, "  %s\n", "  ignore:")
 	fmt.Fprintf(w, "  %s\n", "    - TYPE")
+	fmt.Fprintf(w, "  %s\n", "  ignore_paths:")
+	fmt.Fprintf(w, "  %s\n", "    - GLOB")
 	fmt.Fprintf(w, "  %s\n", "Empty lists are allowed and ignored; a type may not appear under multiple severity levels.")
+	fmt.Fprintf(w, "  %s\n", "Globs match full repository-relative destination paths; '*' and '?' do not cross")
+	fmt.Fprintf(w, "  %s\n", "'/', while '**' crosses directories. Catch-all patterns are rejected.")
 	fmt.Fprintf(w, "  %s\n", "Config file paths and precedence (each existing file replaces earlier ones):")
 	fmt.Fprintf(w, "  %s\n", "  1. user config dir/gh-pr-todo/config.yml (global)")
 	fmt.Fprintf(w, "  %s\n", "  2. <repo>/.gh-pr-todo.yml (repo root)")
 	fmt.Fprintf(w, "  %s\n", "  3. <repo>/.github/gh-pr-todo.yml (narrower repo config)")
-	fmt.Fprintf(w, "  %s\n", "  4. CLI --severity and --ignore flags (highest priority)")
+	fmt.Fprintf(w, "  %s\n", "  4. CLI --severity, --ignore, and --ignore-path flags (highest priority)")
 	fmt.Fprintf(w, "  %s\n", "When targeting another repository with --repo or a PR URL,")
 	fmt.Fprintf(w, "  %s\n", "remote config replaces global config when found:")
 	fmt.Fprintf(w, "  %s\n", "  1. remote PR head branch config")
 	fmt.Fprintf(w, "  %s\n", "  2. remote PR base branch config")
 	fmt.Fprintf(w, "  %s\n", "  3. remote default branch config")
 	fmt.Fprintf(w, "  %s\n", "  4. global config (fallback only when no remote config exists)")
-	fmt.Fprintf(w, "  %s\n", "  5. CLI --severity and --ignore flags (highest priority)")
+	fmt.Fprintf(w, "  %s\n", "  5. CLI --severity, --ignore, and --ignore-path flags (highest priority)")
 	fmt.Fprintf(w, "  %s\n", "Example config:  # .gh-pr-todo.yml")
 	fmt.Fprintf(w, "  %s\n", "severity:")
 	fmt.Fprintf(w, "  %s\n", "  warning:")
@@ -361,7 +400,10 @@ func printUsageTo(w io.Writer, fs *pflag.FlagSet) {
 	fmt.Fprintf(w, "  %s\n", "  error:")
 	fmt.Fprintf(w, "  %s\n", "    - FIXME")
 	fmt.Fprintf(w, "  %s\n", "ignore:")
-	fmt.Fprintf(w, "  %s\n\n", "  - NOTE")
+	fmt.Fprintf(w, "  %s\n", "  - NOTE")
+	fmt.Fprintf(w, "  %s\n", "ignore_paths:")
+	fmt.Fprintf(w, "  %s\n", "  - vendor/**")
+	fmt.Fprintf(w, "  %s\n\n", "  - '**/*.generated.go'")
 }
 
 func runMain(fetcher ghclient.PRFetcher, repo, pr string, groupBy types.GroupBy, gha bool, policy todotype.Policy) (runResult, error) {
@@ -377,6 +419,7 @@ func runMain(fetcher ghclient.PRFetcher, repo, pr string, groupBy types.GroupBy,
 	if sp != nil {
 		sp.Stop()
 	}
+	todos = policy.FilterExcludedPaths(todos)
 
 	if err != nil {
 		fmt.Fprintf(color.Output, "%s%s\n", output.Red("✗"), fetchingMsg)
@@ -402,6 +445,7 @@ func runCount(fetcher ghclient.PRFetcher, repo, pr string, policy todotype.Polic
 	if err != nil {
 		return runResult{}, err
 	}
+	todos = policy.FilterExcludedPaths(todos)
 	output.PrintCount(todos)
 	return newRunResult(todos, policy), nil
 }
@@ -411,6 +455,7 @@ func runNameOnly(fetcher ghclient.PRFetcher, repo, pr string, policy todotype.Po
 	if err != nil {
 		return runResult{}, err
 	}
+	todos = policy.FilterExcludedPaths(todos)
 	output.PrintFileNames(todos)
 	return newRunResult(todos, policy), nil
 }

@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/Suree33/gh-pr-todo/internal/config"
+	"github.com/Suree33/gh-pr-todo/internal/pathfilter"
 	"github.com/Suree33/gh-pr-todo/internal/todotype"
 	"github.com/Suree33/gh-pr-todo/pkg/types"
 	"github.com/fatih/color"
@@ -690,7 +691,7 @@ func TestPrintUsage(t *testing.T) {
 		sevFlag  = newSeverityFlag()
 		ignFlag  = newIgnoreFlag()
 	)
-	registerFlags(pflag.CommandLine, &repo, &nameOnly, &isCount, &isHelp, &noCIFail, &groupBy, sevFlag, ignFlag)
+	registerFlags(pflag.CommandLine, &repo, &nameOnly, &isCount, &isHelp, &noCIFail, &groupBy, sevFlag, ignFlag, newIgnorePathFlag())
 
 	var out string
 	stdout := captureStdout(t, func() {
@@ -736,14 +737,19 @@ func TestPrintUsage(t *testing.T) {
 		"LEVEL=TYPE[,TYPE...]",
 		"workflow annotation levels and CI exits",
 		"warning=TODO,HACK",
+		"IGNORE PATHS",
+		"--ignore-path PATTERN",
+		"commas are not separators",
 		"CONFIGURATION",
-		"Severity overrides and ignored types can be configured",
+		"Severity overrides, ignored types, and ignored paths can be configured",
 		"custom types are detected alongside the built-in markers.",
 		"Schema:",
 		"severity:",
 		"notice|warning|error: [TYPE...]",
 		"ignore:",
 		"- TYPE",
+		"ignore_paths:",
+		"- GLOB",
 		"Empty lists are allowed and ignored; a type may not appear under multiple severity levels.",
 		"user config dir/gh-pr-todo/config.yml",
 		".gh-pr-todo.yml",
@@ -754,7 +760,7 @@ func TestPrintUsage(t *testing.T) {
 		"remote default branch config",
 		"remote PR base branch config",
 		"remote PR head branch config",
-		"CLI --severity and --ignore flags (highest priority)",
+		"CLI --severity, --ignore, and --ignore-path flags (highest priority)",
 		"Example config:  # .gh-pr-todo.yml",
 	}
 	for _, want := range wantContain {
@@ -1285,6 +1291,184 @@ func TestIgnoredTypesExcludeFromOutput(t *testing.T) {
 		// TODO should still be detected
 		if result.totalCount != 1 {
 			t.Fatalf("totalCount = %d, want 1 (only TODO)", result.totalCount)
+		}
+	})
+}
+
+const pathFilterDiff = `diff --git a/foo.go b/foo.go
+index 0000000..1111111 100644
+--- a/foo.go
++++ b/foo.go
+@@ -1,1 +1,2 @@
+ package foo
++// TODO: keep this one
+diff --git a/vendor/lib.go b/vendor/lib.go
+index 0000000..1111111 100644
+--- a/vendor/lib.go
++++ b/vendor/lib.go
+@@ -1,1 +1,2 @@
+ package lib
++// FIXME: vendored finding
+diff --git a/pkg/client.generated.go b/pkg/client.generated.go
+index 0000000..1111111 100644
+--- a/pkg/client.generated.go
++++ b/pkg/client.generated.go
+@@ -1,1 +1,2 @@
+ package client
++// BUG: generated finding
+`
+
+func TestIgnoredPathsExcludeFromOutput(t *testing.T) {
+	fetcher := &stubFetcher{diff: pathFilterDiff}
+	matcher, err := pathfilter.NewMatcher([]string{"vendor/**", "**/*.generated.go"})
+	if err != nil {
+		t.Fatalf("NewMatcher() unexpected error: %v", err)
+	}
+	policy := todotype.DefaultPolicy().WithSeverity("BUG", todotype.SeverityError).WithPathMatcher(matcher)
+
+	t.Run("default output excludes ignored paths", func(t *testing.T) {
+		var result runResult
+		var err error
+		out, _, _ := captureAll(t, func() {
+			result, err = runMain(fetcher, "o/r", "1", types.GroupByNone, false, policy)
+		})
+		if err != nil {
+			t.Fatalf("runMain() unexpected error: %v", err)
+		}
+		if !strings.Contains(out, "TODO: keep this one") {
+			t.Fatalf("output should contain unexcluded TODO: %q", out)
+		}
+		for _, unwanted := range []string{"vendored finding", "generated finding"} {
+			if strings.Contains(out, unwanted) {
+				t.Fatalf("output should not contain %q: %q", unwanted, out)
+			}
+		}
+		if result.totalCount != 1 || result.ciFailingCount != 0 {
+			t.Fatalf("counts = (%d total, %d CI-failing), want (1, 0)", result.totalCount, result.ciFailingCount)
+		}
+	})
+
+	t.Run("--count excludes ignored paths", func(t *testing.T) {
+		var result runResult
+		var err error
+		out, _, _ := captureAll(t, func() {
+			result, err = runCount(fetcher, "o/r", "1", policy)
+		})
+		if err != nil {
+			t.Fatalf("runCount() unexpected error: %v", err)
+		}
+		if strings.TrimSpace(out) != "1" {
+			t.Fatalf("runCount() output = %q, want %q", out, "1")
+		}
+		if result.ciFailingCount != 0 {
+			t.Fatalf("ciFailingCount = %d, want 0", result.ciFailingCount)
+		}
+	})
+
+	t.Run("--name-only excludes ignored paths", func(t *testing.T) {
+		var err error
+		out, _, _ := captureAll(t, func() {
+			_, err = runNameOnly(fetcher, "o/r", "1", policy)
+		})
+		if err != nil {
+			t.Fatalf("runNameOnly() unexpected error: %v", err)
+		}
+		if strings.TrimSpace(out) != "foo.go" {
+			t.Fatalf("runNameOnly() output = %q, want only foo.go", out)
+		}
+	})
+
+	t.Run("group-by file excludes ignored paths", func(t *testing.T) {
+		var err error
+		out, _, _ := captureAll(t, func() {
+			_, err = runMain(fetcher, "o/r", "1", types.GroupByFile, false, policy)
+		})
+		if err != nil {
+			t.Fatalf("runMain() unexpected error: %v", err)
+		}
+		if !strings.Contains(out, "foo.go") {
+			t.Fatalf("grouped output should contain foo.go: %q", out)
+		}
+		for _, unwanted := range []string{"vendor/lib.go", "pkg/client.generated.go"} {
+			if strings.Contains(out, unwanted) {
+				t.Fatalf("grouped output should not contain %q: %q", unwanted, out)
+			}
+		}
+	})
+
+	t.Run("workflow annotations exclude ignored paths", func(t *testing.T) {
+		var err error
+		out, _, _ := captureAll(t, func() {
+			_, err = runMain(fetcher, "o/r", "1", types.GroupByNone, true, policy)
+		})
+		if err != nil {
+			t.Fatalf("runMain() unexpected error: %v", err)
+		}
+		if !strings.Contains(out, "file=foo.go") {
+			t.Fatalf("workflow output should contain foo.go annotation: %q", out)
+		}
+		for _, unwanted := range []string{"file=vendor/lib.go", "file=pkg/client.generated.go"} {
+			if strings.Contains(out, unwanted) {
+				t.Fatalf("workflow output should not contain %q: %q", unwanted, out)
+			}
+		}
+	})
+}
+
+func TestIgnorePathFlag(t *testing.T) {
+	t.Run("comma is part of one pattern", func(t *testing.T) {
+		f := newIgnorePathFlag()
+		if err := f.Set("vendor/{generated,vendored}/**"); err != nil {
+			t.Fatalf("Set() unexpected error: %v", err)
+		}
+		if len(f.patterns) != 1 || f.patterns[0] != "vendor/{generated,vendored}/**" {
+			t.Fatalf("patterns = %v, want one literal brace pattern", f.patterns)
+		}
+	})
+
+	t.Run("repeatable values accumulate normalized", func(t *testing.T) {
+		f := newIgnorePathFlag()
+		if err := f.Set("./vendor/**"); err != nil {
+			t.Fatalf("Set() unexpected error: %v", err)
+		}
+		if err := f.Set("docs/examples/"); err != nil {
+			t.Fatalf("Set() unexpected error: %v", err)
+		}
+		want := []string{"vendor/**", "docs/examples/**"}
+		if len(f.patterns) != 2 || f.patterns[0] != want[0] || f.patterns[1] != want[1] {
+			t.Fatalf("patterns = %v, want %v", f.patterns, want)
+		}
+	})
+
+	t.Run("invalid pattern rejected", func(t *testing.T) {
+		f := newIgnorePathFlag()
+		if err := f.Set("**"); err == nil || !strings.Contains(err.Error(), "--ignore-path") {
+			t.Fatalf("Set(**) error = %v, want --ignore-path validation error", err)
+		}
+	})
+}
+
+func TestParseCLIArgsIgnorePath(t *testing.T) {
+	t.Run("valid repeatable flags parse", func(t *testing.T) {
+		var out, errOut bytes.Buffer
+		opts, code, done := parseCLIArgs([]string{"--ignore-path", "vendor/**", "--ignore-path=**/*.generated.go"}, &out, &errOut)
+		if code != 0 || done {
+			t.Fatalf("parseCLIArgs() = code %d done %v, want 0 false", code, done)
+		}
+		want := []string{"vendor/**", "**/*.generated.go"}
+		if len(opts.ignPathFlag.patterns) != 2 || opts.ignPathFlag.patterns[0] != want[0] || opts.ignPathFlag.patterns[1] != want[1] {
+			t.Fatalf("ignore paths = %v, want %v", opts.ignPathFlag.patterns, want)
+		}
+	})
+
+	t.Run("invalid glob fails parsing", func(t *testing.T) {
+		var out, errOut bytes.Buffer
+		_, code, done := parseCLIArgs([]string{"--ignore-path", "["}, &out, &errOut)
+		if code != 1 || !done {
+			t.Fatalf("parseCLIArgs() = code %d done %v, want 1 true", code, done)
+		}
+		if !strings.Contains(errOut.String(), "invalid --ignore-path") {
+			t.Fatalf("stderr = %q, want invalid --ignore-path", errOut.String())
 		}
 	})
 }

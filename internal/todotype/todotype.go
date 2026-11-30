@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/Suree33/gh-pr-todo/internal/pathfilter"
 	"github.com/Suree33/gh-pr-todo/pkg/types"
 )
 
@@ -19,11 +20,13 @@ const (
 	SeverityError   Severity = "error"
 )
 
-// Policy classifies TODO types into severities and CI-failing levels.
+// Policy classifies TODO types into severities and CI-failing levels and
+// filters path-excluded findings before reporting.
 type Policy struct {
 	severityByType      map[string]Severity
 	ciFailingSeverities map[Severity]bool
 	ignoredTypes        map[string]bool
+	pathMatcher         pathfilter.Matcher
 }
 
 // DefaultPolicy returns the default TODO type policy.
@@ -52,6 +55,7 @@ func (p Policy) WithSeverities(overrides map[string]Severity) Policy {
 		severityByType:      make(map[string]Severity, len(p.severityByType)+len(overrides)),
 		ciFailingSeverities: make(map[Severity]bool, len(p.ciFailingSeverities)),
 		ignoredTypes:        make(map[string]bool, len(p.ignoredTypes)),
+		pathMatcher:         p.pathMatcher,
 	}
 	for todoType, severity := range p.severityByType {
 		clone.severityByType[todoType] = severity
@@ -76,6 +80,7 @@ func (p Policy) WithIgnoredTypes(types []string) Policy {
 		severityByType:      make(map[string]Severity, len(p.severityByType)),
 		ciFailingSeverities: make(map[Severity]bool, len(p.ciFailingSeverities)),
 		ignoredTypes:        make(map[string]bool, len(types)),
+		pathMatcher:         p.pathMatcher,
 	}
 	for todoType, severity := range p.severityByType {
 		clone.severityByType[todoType] = severity
@@ -87,6 +92,17 @@ func (p Policy) WithIgnoredTypes(types []string) Policy {
 		clone.ignoredTypes[normalizeTodoType(t)] = true
 	}
 	return clone
+}
+
+// WithPathMatcher returns a copy of the policy with the path exclusion matcher applied.
+func (p Policy) WithPathMatcher(matcher pathfilter.Matcher) Policy {
+	p.pathMatcher = matcher
+	return p
+}
+
+// FilterExcludedPaths removes TODOs in files matched by the path exclusion rules.
+func (p Policy) FilterExcludedPaths(todos []types.TODO) []types.TODO {
+	return p.pathMatcher.Filter(todos)
 }
 
 // SeverityFor returns the annotation severity for a TODO type.

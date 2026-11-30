@@ -10,7 +10,7 @@ A GitHub CLI extension that extracts TODO-style comments from pull request diffs
 
 - **PR-Focused Detection**: Extracts TODO-style comments only from pull request diff additions
 - **Syntax-Aware Parsing**: Uses Tree-sitter for accurate comment detection in supported languages, with regex fallback for others
-- **Configurable Marker Policy**: Customize marker types, severities, and ignored types with CLI flags or YAML config
+- **Configurable Marker Policy**: Customize marker types, severities, ignored types, and excluded paths with CLI flags or YAML config
 - **Config Initialization**: Create project or global config files with `gh pr-todo init`
 - **CI and GitHub Actions Support**: Emit workflow annotations and fail CI only for marker types configured as `error`
 - **Flexible Output**: Colorized output with grouping, file-name-only, and count-only modes
@@ -70,6 +70,9 @@ gh pr-todo --severity warning=TODO,HACK --severity error=FIXME
 
 # Ignore specific marker types from detection (affects all output modes)
 gh pr-todo --ignore NOTE,HACK
+
+# Exclude generated and vendored files from detection (repeatable)
+gh pr-todo --ignore-path 'vendor/**' --ignore-path '**/*.generated.go'
 ```
 
 ### Command Options
@@ -81,6 +84,7 @@ gh pr-todo --ignore NOTE,HACK
 - `-c, --count`: Display only the number of TODO-style comments
 - `--severity LEVEL=TYPE[,TYPE...]`: Override severity for one or more TODO types; repeatable, whitespace-tolerant, and last assignment wins for duplicate types
 - `--ignore TYPE[,TYPE...]`: Ignore specified marker types; repeatable, case-insensitive, whitespace-tolerant. Ignored types are not detected or reported in any mode, including annotations and CI failure counts
+- `--ignore-path PATTERN`: Ignore files matching a repository-relative glob pattern; repeatable. Each value is one literal pattern (commas are not separators), extends configured `ignore_paths`, and affects all output modes, annotations, and CI failure counts
 - `-h, --help`: Display help information
 - `--no-ci-fail`: Disable non-zero exit when error-level TODOs are found in CI (see below)
 
@@ -125,17 +129,20 @@ severity:
     - BUG
   error: []
 ignore: []
+ignore_paths: []
 ```
 
 ### Configuration File
 
-Severity overrides and ignored types can be persisted in YAML configuration files. Config files use the following schema:
+Severity overrides, ignored marker types, and ignored paths can be persisted in YAML configuration files. Config files use the following schema:
 
 ```yaml
 severity:
   notice|warning|error: [TYPE...]
 ignore:
   - TYPE
+ignore_paths:
+  - GLOB
 ```
 
 Example (`.gh-pr-todo.yml`):
@@ -148,18 +155,21 @@ severity:
     - FIXME
 ignore:
   - NOTE
+ignore_paths:
+  - vendor/**
+  - '**/*.generated.go'
 ```
 
 #### Config File Paths and Precedence
 
-Config files use **whole-file replacement** by precedence: each existing file replaces the entire previous configuration. This applies to both severity overrides and ignored types.
+Config files use **whole-file replacement** by precedence: each existing file replaces the entire previous configuration, including severity overrides, ignored types, and ignored paths.
 
 Local files (in order of increasing precedence):
 
 1. User config dir `gh-pr-todo/config.yml` (global, shared across all repos; usually `~/.config/gh-pr-todo/config.yml` on Linux)
 2. `<repo>/.gh-pr-todo.yml` (repository root)
 3. `<repo>/.github/gh-pr-todo.yml` (narrower repo scope)
-4. CLI `--severity` and `--ignore` flags (highest priority)
+4. CLI `--severity`, `--ignore`, and `--ignore-path` flags (highest priority)
 
 If a repo config file exists (root or `.github`), the global config is not applied. Within a repo, `.github/gh-pr-todo.yml` replaces `.gh-pr-todo.yml` entirely. CLI flags are applied on top of the resolved config.
 
@@ -173,7 +183,7 @@ When targeting another repository with `--repo` or a PR URL, remote configuratio
 2. Remote PR base branch config
 3. Remote default branch config
 4. Global local config, only when no remote config exists
-5. CLI `--severity` and `--ignore` flags (highest priority)
+5. CLI `--severity`, `--ignore`, and `--ignore-path` flags (highest priority)
 
 For each remote scope, `.github/gh-pr-todo.yml` replaces `.gh-pr-todo.yml` entirely. A remote config file replaces the global config entirely; global config is only used as a fallback when no remote config exists.
 
@@ -209,6 +219,37 @@ Use the CLI `--ignore` flag to extend the ignore set temporarily:
 ```bash
 gh pr-todo --ignore NOTE,HACK
 ```
+
+#### Ignoring Paths
+
+The `ignore_paths` config key lists repository-relative glob patterns for files to exclude after diff parsing and before counting or rendering. Excluded files are dropped consistently from:
+
+- Default output
+- `--count`
+- `--name-only`
+- `--group-by file` or `--group-by type`
+- GitHub Actions annotations
+- CI failure counts
+
+Patterns are matched against the diff's destination paths and use slash-separated glob semantics: `*` and `?` do not cross `/`, `**` crosses directories, and brace alternatives such as `*.{png,svg}` are supported. Matching is case-sensitive. `*.go` matches only root-level Go files; use `**/*.go` for Go files at any depth. A trailing slash selects the directory's contents, so `docs/examples/` is equivalent to `docs/examples/**`. Empty, absolute, parent-traversing, malformed, and catch-all patterns (`**`, `**/*`, `**/**`) are rejected with an error that names the pattern and its source.
+
+Example:
+
+```yaml
+# .gh-pr-todo.yml
+ignore_paths:
+  - vendor/**
+  - '**/*.generated.go'
+  - docs/examples/
+```
+
+Use the repeatable CLI `--ignore-path` flag to extend configured path rules temporarily. Unlike `--ignore`, commas are not separators because brace alternatives can contain commas:
+
+```bash
+gh pr-todo --ignore-path 'vendor/**' --ignore-path '**/*.generated.go'
+```
+
+Path exclusions apply to diff destination paths only; they do not change which files are present in the PR or which file contents are fetched internally.
 
 ### CI Mode
 

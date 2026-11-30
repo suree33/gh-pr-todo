@@ -100,12 +100,58 @@ func TestPrintFileNames(t *testing.T) {
 			},
 			want: "a.go\nb.go\n",
 		},
+		{
+			name: "escapes newlines and control characters while keeping UTF-8",
+			todos: []types.TODO{
+				{Filename: "foo\nbar.go", Line: 1},
+				{Filename: "\x1b[31mevil.go", Line: 2},
+				{Filename: "docs/日本語.go", Line: 3},
+			},
+			want: "\\x1b[31mevil.go\ndocs/日本語.go\nfoo\\nbar.go\n",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			got := captureOutput(t, func() { PrintFileNames(tt.todos) })
 			if got != tt.want {
 				t.Errorf("expected %q, got %q", tt.want, got)
+			}
+		})
+	}
+}
+
+func TestPrintTODOsSanitizesControlCharsInFilenames(t *testing.T) {
+	todos := []types.TODO{
+		{Filename: "\x1b[31mfoo\nbar.go", Line: 7, Comment: "// TODO: check", Type: "TODO"},
+	}
+
+	tests := []struct {
+		name    string
+		groupBy types.GroupBy
+		want    string
+	}{
+		{
+			name:    "GroupByNone",
+			groupBy: types.GroupByNone,
+			want:    "* \\x1b[31mfoo\\nbar.go:7\n  // TODO: check\n\n",
+		},
+		{
+			name:    "GroupByFile",
+			groupBy: types.GroupByFile,
+			want:    "* \\x1b[31mfoo\\nbar.go\n  7: // TODO: check\n\n",
+		},
+		{
+			name:    "GroupByType",
+			groupBy: types.GroupByType,
+			want:    "[TODO]\n* \\x1b[31mfoo\\nbar.go:7\n  // TODO: check\n\n",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := captureOutput(t, func() { PrintTODOs(todos, tt.groupBy) })
+			if got != tt.want {
+				t.Errorf("output mismatch\n--- want ---\n%q\n--- got ---\n%q", tt.want, got)
 			}
 		})
 	}

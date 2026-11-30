@@ -50,6 +50,14 @@ func isControlRune(r rune) bool {
 // runner recognizes legacy commands anywhere in a line and modern commands
 // after leading whitespace.
 func sanitizeTerminalText(text string, escapeWorkflowCommands bool) string {
+	sanitized := sanitizeTerminalControlCharacters(text)
+	if escapeWorkflowCommands {
+		return escapeWorkflowCommandPrefixes(sanitized)
+	}
+	return sanitized
+}
+
+func sanitizeTerminalControlCharacters(text string) string {
 	hasControl := false
 	for _, r := range text {
 		if isControlRune(r) {
@@ -57,42 +65,37 @@ func sanitizeTerminalText(text string, escapeWorkflowCommands bool) string {
 			break
 		}
 	}
+	if !hasControl {
+		return text
+	}
 
-	sanitized := text
-	if hasControl {
-		var b strings.Builder
-		b.Grow(len(text))
-		for _, r := range text {
-			switch {
-			case r == '\a':
-				b.WriteString(`\a`)
-			case r == '\b':
-				b.WriteString(`\b`)
-			case r == '\f':
-				b.WriteString(`\f`)
-			case r == '\n':
-				b.WriteString(`\n`)
-			case r == '\r':
-				b.WriteString(`\r`)
-			case r == '\t':
-				b.WriteString(`\t`)
-			case r == '\v':
-				b.WriteString(`\v`)
-			case r < 0x20 || r == 0x7f:
-				fmt.Fprintf(&b, `\x%02x`, r)
-			case r >= 0x80 && r <= 0x9f:
-				fmt.Fprintf(&b, `\u%04x`, r)
-			default:
-				b.WriteRune(r)
-			}
+	var b strings.Builder
+	b.Grow(len(text))
+	for _, r := range text {
+		switch {
+		case r == '\a':
+			b.WriteString(`\a`)
+		case r == '\b':
+			b.WriteString(`\b`)
+		case r == '\f':
+			b.WriteString(`\f`)
+		case r == '\n':
+			b.WriteString(`\n`)
+		case r == '\r':
+			b.WriteString(`\r`)
+		case r == '\t':
+			b.WriteString(`\t`)
+		case r == '\v':
+			b.WriteString(`\v`)
+		case r < 0x20 || r == 0x7f:
+			fmt.Fprintf(&b, `\x%02x`, r)
+		case r >= 0x80 && r <= 0x9f:
+			fmt.Fprintf(&b, `\u%04x`, r)
+		default:
+			b.WriteRune(r)
 		}
-		sanitized = b.String()
 	}
-
-	if escapeWorkflowCommands {
-		return escapeWorkflowCommandPrefixes(sanitized)
-	}
-	return sanitized
+	return b.String()
 }
 
 func escapeWorkflowCommandPrefixes(text string) string {

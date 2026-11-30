@@ -1673,3 +1673,171 @@ func TestRunInit(t *testing.T) {
 		}
 	})
 }
+
+func TestParseCLIArgs(t *testing.T) {
+	originalNoColor := color.NoColor
+	color.NoColor = true
+	t.Cleanup(func() { color.NoColor = originalNoColor })
+
+	tests := []struct {
+		name           string
+		args           []string
+		wantCode       int
+		wantDone       bool
+		wantOutEmpty   bool
+		wantErrEmpty   bool
+		wantOutContain []string
+		wantErrContain []string
+		wantRepo       string
+		wantPR         string
+		wantCount      bool
+	}{
+		{
+			name:         "explicit --help writes usage to stdout",
+			args:         []string{"--help"},
+			wantCode:     0,
+			wantDone:     true,
+			wantErrEmpty: true,
+			wantOutContain: []string{
+				"View TODO-style comments in the PR diff.",
+				"USAGE",
+			},
+		},
+		{
+			name:         "explicit -h writes usage to stdout",
+			args:         []string{"-h"},
+			wantCode:     0,
+			wantDone:     true,
+			wantErrEmpty: true,
+			wantOutContain: []string{
+				"View TODO-style comments in the PR diff.",
+				"USAGE",
+			},
+		},
+		{
+			name:         "--repo with --help writes usage to stdout",
+			args:         []string{"--repo", "Suree33/gh-pr-todo", "--help"},
+			wantCode:     0,
+			wantDone:     true,
+			wantErrEmpty: true,
+			wantOutContain: []string{
+				"View TODO-style comments in the PR diff.",
+				"USAGE",
+			},
+		},
+		{
+			name:         "--count --repo without PR writes error and usage to stderr",
+			args:         []string{"--count", "--repo", "Suree33/gh-pr-todo"},
+			wantCode:     1,
+			wantDone:     true,
+			wantOutEmpty: true,
+			wantErrContain: []string{
+				"✗ PR number, branch, or URL required when specifying repository",
+				"USAGE",
+			},
+		},
+		{
+			name:         "--name-only --repo without PR writes error and usage to stderr",
+			args:         []string{"--name-only", "--repo", "Suree33/gh-pr-todo"},
+			wantCode:     1,
+			wantDone:     true,
+			wantOutEmpty: true,
+			wantErrContain: []string{
+				"✗ PR number, branch, or URL required when specifying repository",
+				"USAGE",
+			},
+		},
+		{
+			name:         "too many positional arguments writes error and usage to stderr",
+			args:         []string{"1", "2"},
+			wantCode:     1,
+			wantDone:     true,
+			wantOutEmpty: true,
+			wantErrContain: []string{
+				"✗ Too many arguments",
+				"USAGE",
+			},
+		},
+		{
+			name:         "--count with too many arguments writes error and usage to stderr",
+			args:         []string{"--count", "1", "2"},
+			wantCode:     1,
+			wantDone:     true,
+			wantOutEmpty: true,
+			wantErrContain: []string{
+				"✗ Too many arguments",
+				"USAGE",
+			},
+		},
+		{
+			name:         "unknown flag writes error to stderr",
+			args:         []string{"--unknown-flag"},
+			wantCode:     1,
+			wantDone:     true,
+			wantOutEmpty: true,
+			wantErrContain: []string{
+				"unknown flag: --unknown-flag",
+			},
+		},
+		{
+			name:         "valid --count with --repo and PR number parses cleanly",
+			args:         []string{"--count", "--repo", "Suree33/gh-pr-todo", "123"},
+			wantCode:     0,
+			wantDone:     false,
+			wantOutEmpty: true,
+			wantErrEmpty: true,
+			wantRepo:     "Suree33/gh-pr-todo",
+			wantPR:       "123",
+			wantCount:    true,
+		},
+		{
+			name:         "valid no arguments parses cleanly",
+			args:         nil,
+			wantCode:     0,
+			wantDone:     false,
+			wantOutEmpty: true,
+			wantErrEmpty: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var out, errOut bytes.Buffer
+			opts, code, done := parseCLIArgs(tt.args, &out, &errOut)
+
+			if code != tt.wantCode {
+				t.Fatalf("parseCLIArgs() code = %d, want %d", code, tt.wantCode)
+			}
+			if done != tt.wantDone {
+				t.Fatalf("parseCLIArgs() done = %v, want %v", done, tt.wantDone)
+			}
+			if tt.wantOutEmpty && out.Len() != 0 {
+				t.Fatalf("parseCLIArgs() stdout = %q, want empty", out.String())
+			}
+			if tt.wantErrEmpty && errOut.Len() != 0 {
+				t.Fatalf("parseCLIArgs() stderr = %q, want empty", errOut.String())
+			}
+			for _, want := range tt.wantOutContain {
+				if !strings.Contains(out.String(), want) {
+					t.Fatalf("parseCLIArgs() stdout = %q, expected to contain %q", out.String(), want)
+				}
+			}
+			for _, want := range tt.wantErrContain {
+				if !strings.Contains(errOut.String(), want) {
+					t.Fatalf("parseCLIArgs() stderr = %q, expected to contain %q", errOut.String(), want)
+				}
+			}
+			if !tt.wantDone {
+				if opts.repo != tt.wantRepo {
+					t.Fatalf("opts.repo = %q, want %q", opts.repo, tt.wantRepo)
+				}
+				if opts.pr != tt.wantPR {
+					t.Fatalf("opts.pr = %q, want %q", opts.pr, tt.wantPR)
+				}
+				if opts.isCount != tt.wantCount {
+					t.Fatalf("opts.isCount = %v, want %v", opts.isCount, tt.wantCount)
+				}
+			}
+		})
+	}
+}

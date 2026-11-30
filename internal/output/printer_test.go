@@ -73,7 +73,7 @@ func TestPrintTODOs(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := captureOutput(t, func() { PrintTODOs(todos, tt.groupBy) })
+			got := captureOutput(t, func() { PrintTODOs(todos, tt.groupBy, false) })
 			if got != tt.want {
 				t.Errorf("output mismatch\n--- want ---\n%s\n--- got ---\n%s", tt.want, got)
 			}
@@ -113,7 +113,7 @@ func TestPrintFileNames(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := captureOutput(t, func() { PrintFileNames(tt.todos) })
+			got := captureOutput(t, func() { PrintFileNames(tt.todos, false) })
 			if got != tt.want {
 				t.Errorf("expected %q, got %q", tt.want, got)
 			}
@@ -150,7 +150,7 @@ func TestPrintTODOsSanitizesControlCharsInFilenames(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := captureOutput(t, func() { PrintTODOs(todos, tt.groupBy) })
+			got := captureOutput(t, func() { PrintTODOs(todos, tt.groupBy, false) })
 			if got != tt.want {
 				t.Errorf("output mismatch\n--- want ---\n%q\n--- got ---\n%q", tt.want, got)
 			}
@@ -187,7 +187,7 @@ func TestPrintTODOsSanitizesControlCharsInComments(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := captureOutput(t, func() { PrintTODOs(todos, tt.groupBy) })
+			got := captureOutput(t, func() { PrintTODOs(todos, tt.groupBy, false) })
 			if got != tt.want {
 				t.Errorf("output mismatch\n--- want ---\n%q\n--- got ---\n%q", tt.want, got)
 			}
@@ -215,10 +215,23 @@ func TestSanitizeTerminalTextEscapesWorkflowCommandPrefixes(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := sanitizeTerminalText(tt.in); got != tt.want {
+			if got := sanitizeTerminalText(tt.in, true); got != tt.want {
 				t.Errorf("sanitizeTerminalText(%q) = %q, want %q", tt.in, got, tt.want)
 			}
 		})
+	}
+}
+
+func TestPrintFileNamesPreservesWorkflowCommandPrefixesOutsideActions(t *testing.T) {
+	todos := []types.TODO{
+		{Filename: "docs/##[draft].md", Line: 1},
+		{Filename: "::set-output name=x::yes.go", Line: 2},
+	}
+
+	want := "::set-output name=x::yes.go\ndocs/##[draft].md\n"
+	got := captureOutput(t, func() { PrintFileNames(todos, false) })
+	if got != want {
+		t.Errorf("expected %q, got %q", want, got)
 	}
 }
 
@@ -251,7 +264,7 @@ func TestPrintTODOsEscapesLegacyWorkflowCommandPrefixes(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := captureOutput(t, func() { PrintTODOs(todos, tt.groupBy) })
+			got := captureOutput(t, func() { PrintTODOs(todos, tt.groupBy, true) })
 			if got != tt.want {
 				t.Errorf("output mismatch\n--- want ---\n%q\n--- got ---\n%q", tt.want, got)
 			}
@@ -270,7 +283,7 @@ func TestPrintFileNamesEscapesWorkflowCommandPrefixes(t *testing.T) {
 	}
 
 	want := "#%23[set-output].go\n:%3Aset-output name=x::yes.go\nnormal::scope.go\n"
-	got := captureOutput(t, func() { PrintFileNames(todos) })
+	got := captureOutput(t, func() { PrintFileNames(todos, true) })
 	if got != want {
 		t.Errorf("expected %q, got %q", want, got)
 	}

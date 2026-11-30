@@ -35,24 +35,24 @@ func isControlRune(r rune) bool {
 	return r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f)
 }
 
-// sanitizeFilename escapes ASCII and C1 control characters (such as newlines
-// and ANSI escape bytes) so decoded diff paths cannot inject terminal escapes
-// or split line-oriented output like --name-only.
-func sanitizeFilename(name string) string {
+// sanitizeTerminalText escapes ASCII and C1 control characters (such as
+// newlines and ANSI escape bytes) so PR-controlled text cannot inject terminal
+// escapes or split line-oriented output.
+func sanitizeTerminalText(text string) string {
 	hasControl := false
-	for _, r := range name {
+	for _, r := range text {
 		if isControlRune(r) {
 			hasControl = true
 			break
 		}
 	}
 	if !hasControl {
-		return name
+		return text
 	}
 
 	var b strings.Builder
-	b.Grow(len(name))
-	for _, r := range name {
+	b.Grow(len(text))
+	for _, r := range text {
 		switch {
 		case r == '\a':
 			b.WriteString(`\a`)
@@ -90,7 +90,7 @@ func PrintFileNames(todos []types.TODO) {
 	fileNames := slices.Collect(maps.Keys(files))
 	slices.Sort(fileNames)
 	for _, file := range fileNames {
-		fmt.Fprintln(color.Output, sanitizeFilename(file))
+		fmt.Fprintln(color.Output, sanitizeTerminalText(file))
 	}
 }
 
@@ -100,8 +100,8 @@ func PrintCount(todos []types.TODO) {
 
 func printFlat(todos []types.TODO) {
 	for _, todo := range todos {
-		fmt.Fprintf(color.Output, "* %s\n", Blue(sanitizeFilename(todo.Filename)+":"+strconv.Itoa(todo.Line)))
-		fmt.Fprintf(color.Output, "  %s\n\n", todo.Comment)
+		fmt.Fprintf(color.Output, "* %s\n", Blue(sanitizeTerminalText(todo.Filename)+":"+strconv.Itoa(todo.Line)))
+		fmt.Fprintf(color.Output, "  %s\n\n", sanitizeTerminalText(todo.Comment))
 	}
 }
 
@@ -117,10 +117,10 @@ func printGroupedByFile(todos []types.TODO) {
 	fileNames := slices.Collect(maps.Keys(files))
 	slices.Sort(fileNames)
 	for _, filename := range fileNames {
-		fmt.Fprintf(color.Output, "* %s\n", Blue(sanitizeFilename(filename)))
+		fmt.Fprintf(color.Output, "* %s\n", Blue(sanitizeTerminalText(filename)))
 		for _, todo := range files[filename] {
 			lineStr := strconv.Itoa(todo.Line)
-			fmt.Fprintf(color.Output, "  %s%s: %s\n", strings.Repeat(" ", maxLineNumberLen-len(lineStr)), Green(lineStr), todo.Comment)
+			fmt.Fprintf(color.Output, "  %s%s: %s\n", strings.Repeat(" ", maxLineNumberLen-len(lineStr)), Green(lineStr), sanitizeTerminalText(todo.Comment))
 		}
 		fmt.Fprintln(color.Output)
 	}
@@ -137,8 +137,8 @@ func printGroupedByType(todos []types.TODO) {
 		todos := todoTypes[todoType]
 		fmt.Fprintf(color.Output, "%s%s%s\n", Bold("["), Bold(Magenta(todoType)), Bold("]"))
 		for _, todo := range todos {
-			fmt.Fprintf(color.Output, "* %s\n", Blue(sanitizeFilename(todo.Filename)+":"+strconv.Itoa(todo.Line)))
-			fmt.Fprintf(color.Output, "  %s\n\n", todo.Comment)
+			fmt.Fprintf(color.Output, "* %s\n", Blue(sanitizeTerminalText(todo.Filename)+":"+strconv.Itoa(todo.Line)))
+			fmt.Fprintf(color.Output, "  %s\n\n", sanitizeTerminalText(todo.Comment))
 		}
 	}
 }

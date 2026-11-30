@@ -210,3 +210,22 @@ func TestCommandExecuteUnexpectedArgument(t *testing.T) {
 		t.Fatalf("stderr = %q, expected init usage on stderr", errOut.String())
 	}
 }
+
+func TestShouldUseInteractivePromptReturnsFalseForDevNull(t *testing.T) {
+	devNull, err := os.OpenFile(os.DevNull, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatalf("OpenFile(%s) error: %v", os.DevNull, err)
+	}
+	t.Cleanup(func() {
+		if err := devNull.Close(); err != nil {
+			t.Errorf("Close(%s) error: %v", os.DevNull, err)
+		}
+	})
+
+	if IsTerminalFile(devNull) {
+		t.Fatalf("IsTerminalFile(%s) = true, want false", os.DevNull)
+	}
+	if ShouldUseInteractivePrompt(devNull, devNull) {
+		t.Fatalf("ShouldUseInteractivePrompt(%s, %s) = true, want false", os.DevNull, os.DevNull)
+	}
+}

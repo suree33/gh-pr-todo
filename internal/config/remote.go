@@ -43,10 +43,17 @@ func LoadRemote(fetcher RemoteConfigFetcher, repo, pr string) (Config, error) {
 		{repo: refs.DefaultRepo, ref: refs.DefaultBranchRef, scope: "default"},
 	}
 
+	type repoRef struct{ repo, ref string }
+	seen := make(map[repoRef]struct{}, len(candidates))
 	for _, candidate := range candidates {
 		if candidate.repo == "" || candidate.ref == "" {
 			continue
 		}
+		key := repoRef{repo: candidate.repo, ref: candidate.ref}
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = struct{}{}
 
 		cfg, found, err := loadRemoteRef(fetcher, candidate.repo, candidate.ref, candidate.scope)
 		if err != nil {

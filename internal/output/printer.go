@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/Suree33/gh-pr-todo/pkg/types"
 	"github.com/fatih/color"
@@ -18,6 +19,13 @@ var (
 	Red     = color.New(color.FgRed).SprintFunc()
 	Blue    = color.New(color.FgBlue).SprintFunc()
 	Magenta = color.New(color.FgMagenta).SprintFunc()
+)
+
+const (
+	legacyWorkflowCommandPrefix        = "##["
+	escapedLegacyWorkflowCommandPrefix = "#%23["
+	modernWorkflowCommandPrefix        = "::"
+	escapedModernWorkflowCommandPrefix = ":%3A"
 )
 
 func PrintTODOs(todos []types.TODO, groupBy types.GroupBy) {
@@ -37,7 +45,9 @@ func isControlRune(r rune) bool {
 
 // sanitizeTerminalText escapes ASCII and C1 control characters (such as
 // newlines and ANSI escape bytes) so PR-controlled text cannot inject terminal
-// escapes or split line-oriented output.
+// escapes or split line-oriented output. It also neutralizes GitHub Actions
+// workflow command prefixes because the runner recognizes legacy commands
+// anywhere in a line and modern commands after leading whitespace.
 func sanitizeTerminalText(text string) string {
 	hasControl := false
 	for _, r := range text {
@@ -46,8 +56,9 @@ func sanitizeTerminalText(text string) string {
 			break
 		}
 	}
+
 	if !hasControl {
-		return text
+		return escapeWorkflowCommandPrefixes(text)
 	}
 
 	var b strings.Builder
@@ -76,7 +87,18 @@ func sanitizeTerminalText(text string) string {
 			b.WriteRune(r)
 		}
 	}
-	return b.String()
+	return escapeWorkflowCommandPrefixes(b.String())
+}
+
+func escapeWorkflowCommandPrefixes(text string) string {
+	text = strings.ReplaceAll(text, legacyWorkflowCommandPrefix, escapedLegacyWorkflowCommandPrefix)
+
+	trimmed := strings.TrimLeftFunc(text, unicode.IsSpace)
+	if !strings.HasPrefix(trimmed, modernWorkflowCommandPrefix) {
+		return text
+	}
+	offset := len(text) - len(trimmed)
+	return text[:offset] + escapedModernWorkflowCommandPrefix + text[offset+len(modernWorkflowCommandPrefix):]
 }
 
 func PrintFileNames(todos []types.TODO) {
@@ -135,7 +157,7 @@ func printGroupedByType(todos []types.TODO) {
 	slices.Sort(todoTypeKeys)
 	for _, todoType := range todoTypeKeys {
 		todos := todoTypes[todoType]
-		fmt.Fprintf(color.Output, "%s%s%s\n", Bold("["), Bold(Magenta(todoType)), Bold("]"))
+		fmt.Fprintf(color.Output, "%s%s%s\n", Bold("["), Bold(Magenta(sanitizeTerminalText(todoType))), Bold("]"))
 		for _, todo := range todos {
 			fmt.Fprintf(color.Output, "* %s\n", Blue(sanitizeTerminalText(todo.Filename)+":"+strconv.Itoa(todo.Line)))
 			fmt.Fprintf(color.Output, "  %s\n\n", sanitizeTerminalText(todo.Comment))

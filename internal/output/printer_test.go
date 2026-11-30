@@ -198,6 +198,87 @@ func TestPrintTODOsSanitizesControlCharsInComments(t *testing.T) {
 	}
 }
 
+func TestSanitizeTerminalTextEscapesWorkflowCommandPrefixes(t *testing.T) {
+	tests := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{name: "plain", in: "plain", want: "plain"},
+		{name: "legacy command inside comment", in: "// TODO: run ##[set-output name=x;]yes", want: "// TODO: run #%23[set-output name=x;]yes"},
+		{name: "legacy command at line start", in: "##[warning]x", want: "#%23[warning]x"},
+		{name: "modern command at line start", in: "::set-output name=x::yes", want: ":%3Aset-output name=x::yes"},
+		{name: "modern command after leading spaces", in: "  ::warning::x", want: "  :%3Awarning::x"},
+		{name: "modern command inside comment stays unchanged", in: "// TODO: ::set-output name=x::yes", want: "// TODO: ::set-output name=x::yes"},
+		{name: "double colon inside text stays unchanged", in: "C++ foo::bar", want: "C++ foo::bar"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := sanitizeTerminalText(tt.in); got != tt.want {
+				t.Errorf("sanitizeTerminalText(%q) = %q, want %q", tt.in, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestPrintTODOsEscapesLegacyWorkflowCommandPrefixes(t *testing.T) {
+	todos := []types.TODO{
+		{Filename: "src/##[set-output].go", Line: 7, Comment: "// TODO: run ##[set-output name=x;]yes", Type: "##[SET-OUTPUT]"},
+	}
+
+	tests := []struct {
+		name    string
+		groupBy types.GroupBy
+		want    string
+	}{
+		{
+			name:    "GroupByNone",
+			groupBy: types.GroupByNone,
+			want:    "* src/#%23[set-output].go:7\n  // TODO: run #%23[set-output name=x;]yes\n\n",
+		},
+		{
+			name:    "GroupByFile",
+			groupBy: types.GroupByFile,
+			want:    "* src/#%23[set-output].go\n  7: // TODO: run #%23[set-output name=x;]yes\n\n",
+		},
+		{
+			name:    "GroupByType",
+			groupBy: types.GroupByType,
+			want:    "[#%23[SET-OUTPUT]]\n* src/#%23[set-output].go:7\n  // TODO: run #%23[set-output name=x;]yes\n\n",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := captureOutput(t, func() { PrintTODOs(todos, tt.groupBy) })
+			if got != tt.want {
+				t.Errorf("output mismatch\n--- want ---\n%q\n--- got ---\n%q", tt.want, got)
+			}
+			if strings.Contains(got, "##[") {
+				t.Errorf("output contains a literal legacy workflow command prefix: %q", got)
+			}
+		})
+	}
+}
+
+func TestPrintFileNamesEscapesWorkflowCommandPrefixes(t *testing.T) {
+	todos := []types.TODO{
+		{Filename: "::set-output name=x::yes.go", Line: 1},
+		{Filename: "##[set-output].go", Line: 2},
+		{Filename: "normal::scope.go", Line: 3},
+	}
+
+	want := "#%23[set-output].go\n:%3Aset-output name=x::yes.go\nnormal::scope.go\n"
+	got := captureOutput(t, func() { PrintFileNames(todos) })
+	if got != want {
+		t.Errorf("expected %q, got %q", want, got)
+	}
+	if strings.Contains(got, "##[") {
+		t.Errorf("output contains a literal legacy workflow command prefix: %q", got)
+	}
+}
+
 func TestPrintCount(t *testing.T) {
 	tests := []struct {
 		name  string

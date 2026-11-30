@@ -323,6 +323,28 @@ func TestLoadRemote(t *testing.T) {
 		}
 	})
 
+	t.Run("multiple YAML documents in remote config return source-rich error", func(t *testing.T) {
+		fetcher := &fakeFetcher{
+			refs: RemoteConfigRefs{
+				DefaultBranchRef: "main",
+				DefaultRepo:      "owner/repo",
+			},
+			fileContents: map[string]map[string][]byte{
+				"owner/repo:main": {
+					".github/gh-pr-todo.yml": []byte("severity:\n  error:\n    - TODO\n---\nignore:\n  - NOTE\n"),
+				},
+			},
+		}
+		_, err := LoadRemote(fetcher, "owner/repo", "")
+		if err == nil {
+			t.Fatal("LoadRemote() expected error for multiple YAML documents, got nil")
+		}
+		wantSource := "owner/repo:main:.github/gh-pr-todo.yml"
+		if got := err.Error(); !strings.Contains(got, wantSource) || !strings.Contains(got, "multiple YAML documents") {
+			t.Fatalf("LoadRemote() error = %q, want source %q and multiple-document cause", got, wantSource)
+		}
+	})
+
 	t.Run("missing default refs skips scope", func(t *testing.T) {
 		fetcher := &fakeFetcher{
 			refs: RemoteConfigRefs{

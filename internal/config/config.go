@@ -32,8 +32,19 @@ type File struct {
 // Parse parses YAML config data and validates top-level keys, severity values,
 // and the ignore list. source is used in error messages to identify the file origin.
 func Parse(data []byte, source string) (Config, error) {
+	dec := yaml.NewDecoder(bytes.NewReader(data))
 	var doc yaml.Node
-	if err := yaml.Unmarshal(data, &doc); err != nil {
+	if err := dec.Decode(&doc); err != nil {
+		if errors.Is(err, io.EOF) {
+			return Config{Found: true}, nil
+		}
+		return Config{}, fmt.Errorf("%s: invalid YAML: %w", source, err)
+	}
+
+	var extra yaml.Node
+	if err := dec.Decode(&extra); err == nil {
+		return Config{}, fmt.Errorf("%s: multiple YAML documents are not supported; use a single document", source)
+	} else if !errors.Is(err, io.EOF) {
 		return Config{}, fmt.Errorf("%s: invalid YAML: %w", source, err)
 	}
 

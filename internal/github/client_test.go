@@ -736,11 +736,50 @@ index 0000000..1111111 100644
 		if err == nil || !strings.Contains(err.Error(), "failed to fetch 1") {
 			t.Fatalf("expected failed-to-fetch error, got %v", err)
 		}
+		if !strings.Contains(err.Error(), "bar.go") {
+			t.Fatalf("expected error to include failed path bar.go, got %q", err.Error())
+		}
+		var httpErr *api.HTTPError
+		if !errors.As(err, &httpErr) || httpErr.StatusCode != http.StatusNotFound {
+			t.Fatalf("expected error to wrap HTTP 404 cause, got %v", err)
+		}
 		if string(got["foo.go"]) != "foo contents" {
 			t.Fatalf("expected foo.go to be present with successful contents, got map=%v", got)
 		}
 		if _, ok := got["bar.go"]; ok {
 			t.Fatalf("expected bar.go to be absent (fetch failed), got map=%v", got)
+		}
+	})
+
+	t.Run("multiple failures include each path and cause in diff order", func(t *testing.T) {
+		withGhExec(t, func(args ...string) (bytes.Buffer, bytes.Buffer, error) {
+			return *bytes.NewBufferString(metaJSON), bytes.Buffer{}, nil
+		})
+		client := &fakeRESTClient{handler: func(method, path string) (*http.Response, error) {
+			if strings.Contains(path, "/foo.go?") {
+				return nil, restHTTPError(http.StatusUnauthorized, "bad credentials")
+			}
+			return nil, restHTTPError(http.StatusNotFound, "Not Found")
+		}}
+		withRESTClientFactory(t, func(string) (restClient, error) {
+			return client, nil
+		})
+
+		got, err := NewClient().FetchChangedFileContents("", "", twoFileDiff, defaultTypes)
+		if err == nil {
+			t.Fatal("expected failed-to-fetch error, got nil")
+		}
+		gotErr := err.Error()
+		for _, want := range []string{"failed to fetch 2", "foo.go", "bar.go", "bad credentials", "Not Found"} {
+			if !strings.Contains(gotErr, want) {
+				t.Fatalf("error = %q, expected to contain %q", gotErr, want)
+			}
+		}
+		if strings.Index(gotErr, "foo.go") > strings.Index(gotErr, "bar.go") {
+			t.Fatalf("error = %q, expected foo.go before bar.go", gotErr)
+		}
+		if len(got) != 0 {
+			t.Fatalf("expected no successful file contents, got map=%v", got)
 		}
 	})
 }

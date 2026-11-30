@@ -37,56 +37,16 @@ func main() {
 		os.Exit(initcmd.Command{
 			In:            os.Stdin,
 			Out:           os.Stdout,
-			ErrOut:        os.Stderr,
+			ErrOut:        color.Error,
 			UsageOut:      color.Output,
 			Getwd:         os.Getwd,
 			UserConfigDir: os.UserConfigDir,
 		}.Execute(os.Args[2:]))
 	}
 
-	// Use ContinueOnError so we can print a clear error and exit code 1
-	// instead of pflag's default ExitOnError (exit code 2).
-	pflag.CommandLine = pflag.NewFlagSet("gh pr-todo", pflag.ContinueOnError)
-	pflag.CommandLine.SetOutput(io.Discard)
-
-	var (
-		repo     string
-		nameOnly bool
-		isCount  bool
-		isHelp   bool
-		noCIFail bool
-		groupBy  = types.GroupByNone
-		sevFlag  = newSeverityFlag()
-		ignFlag  = newIgnoreFlag()
-	)
-	registerFlags(pflag.CommandLine, &repo, &nameOnly, &isCount, &isHelp, &noCIFail, &groupBy, sevFlag, ignFlag)
-	pflag.Usage = printUsage
-	if err := pflag.CommandLine.Parse(os.Args[1:]); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
-	}
-	args := pflag.Args()
-
-	if isHelp {
-		pflag.Usage()
-		os.Exit(0)
-	}
-
-	var pr string
-	switch len(args) {
-	case 0:
-		if repo != "" {
-			fmt.Fprintf(color.Output, "%s%s\n", output.Red("✗"), " PR number, branch, or URL required when specifying repository\n")
-			pflag.Usage()
-			os.Exit(1)
-		}
-		pr = ""
-	case 1:
-		pr = args[0]
-	default:
-		fmt.Fprintf(color.Output, "%s%s\n", output.Red("✗"), " Too many arguments\n")
-		pflag.Usage()
-		os.Exit(1)
+	opts, code, done := parseCLIArgs(os.Args[1:], color.Output, color.Error)
+	if done {
+		os.Exit(code)
 	}
 
 	userConfigDir := ""
@@ -94,7 +54,7 @@ func main() {
 		userConfigDir = dir
 	}
 
-	target := policyresolve.ResolveTarget(repo, pr)
+	target := policyresolve.ResolveTarget(opts.repo, opts.pr)
 	cwd := ""
 	if !target.UseRemote {
 		var err error
@@ -110,8 +70,8 @@ func main() {
 		Target:        target,
 		CWD:           cwd,
 		UserConfigDir: userConfigDir,
-		CLISeverities: sevFlag.assignments,
-		CLIIgnored:    ignFlag.types,
+		CLISeverities: opts.sevFlag.assignments,
+		CLIIgnored:    opts.ignFlag.types,
 	})
 	if err != nil {
 		if target.UseRemote {
@@ -125,17 +85,72 @@ func main() {
 	gha := isGitHubActions()
 	var result runResult
 	switch {
-	case nameOnly:
-		result, err = runNameOnly(fetcher, repo, pr, policy)
-	case isCount:
-		result, err = runCount(fetcher, repo, pr, policy)
+	case opts.nameOnly:
+		result, err = runNameOnly(fetcher, opts.repo, opts.pr, policy)
+	case opts.isCount:
+		result, err = runCount(fetcher, opts.repo, opts.pr, policy)
 	default:
-		result, err = runMain(fetcher, repo, pr, groupBy, gha, policy)
+		result, err = runMain(fetcher, opts.repo, opts.pr, opts.groupBy, gha, policy)
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 	}
-	os.Exit(exitCode(err, result.ciFailingCount, isCI(), noCIFail))
+	os.Exit(exitCode(err, result.ciFailingCount, isCI(), opts.noCIFail))
+}
+
+type cliOptions struct {
+	repo     string
+	pr       string
+	nameOnly bool
+	isCount  bool
+	noCIFail bool
+	groupBy  types.GroupBy
+	sevFlag  *severityFlag
+	ignFlag  *ignoreFlag
+}
+
+func parseCLIArgs(args []string, out, errOut io.Writer) (cliOptions, int, bool) {
+	// Use ContinueOnError so we can print a clear error and exit code 1
+	// instead of pflag's default ExitOnError (exit code 2).
+	fs := pflag.NewFlagSet("gh pr-todo", pflag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+
+	opts := cliOptions{
+		groupBy: types.GroupByNone,
+		sevFlag: newSeverityFlag(),
+		ignFlag: newIgnoreFlag(),
+	}
+	var isHelp bool
+	registerFlags(fs, &opts.repo, &opts.nameOnly, &opts.isCount, &isHelp, &opts.noCIFail, &opts.groupBy, opts.sevFlag, opts.ignFlag)
+
+	if err := fs.Parse(args); err != nil {
+		fmt.Fprintln(errOut, err)
+		return cliOptions{}, 1, true
+	}
+
+	if isHelp {
+		printUsageTo(out, fs)
+		return cliOptions{}, 0, true
+	}
+
+	posArgs := fs.Args()
+	switch len(posArgs) {
+	case 0:
+		if opts.repo != "" {
+			fmt.Fprintf(errOut, "%s%s\n", output.Red("✗"), " PR number, branch, or URL required when specifying repository\n")
+			printUsageTo(errOut, fs)
+			return cliOptions{}, 1, true
+		}
+		opts.pr = ""
+	case 1:
+		opts.pr = posArgs[0]
+	default:
+		fmt.Fprintf(errOut, "%s%s\n", output.Red("✗"), " Too many arguments\n")
+		printUsageTo(errOut, fs)
+		return cliOptions{}, 1, true
+	}
+
+	return opts, 0, false
 }
 
 // runResult groups the total TODO count and the CI-failing count from a run.
@@ -269,16 +284,20 @@ func isGitHubActions() bool {
 }
 
 func printUsage() {
-	fmt.Fprintf(color.Output, "%s\n\n", "View TODO-style comments in the PR diff.")
-	fmt.Fprintf(color.Output, "%s\n", output.Bold("USAGE"))
-	fmt.Fprintf(color.Output, "  %s\n", "gh pr-todo [<number> | <url> | <branch>] [flags]")
-	fmt.Fprintf(color.Output, "  %s\n\n", "gh pr-todo init [--repo | --global] [--force]")
-	fmt.Fprintf(color.Output, "%s\n", output.Bold("COMMANDS"))
-	fmt.Fprintf(color.Output, "  %s\n", "init    Create a default config file")
-	fmt.Fprintf(color.Output, "  %s\n\n", "        Run 'gh pr-todo init --help' for details.")
-	fmt.Fprintf(color.Output, "%s\n", output.Bold("FLAGS"))
+	printUsageTo(color.Output, pflag.CommandLine)
+}
+
+func printUsageTo(w io.Writer, fs *pflag.FlagSet) {
+	fmt.Fprintf(w, "%s\n\n", "View TODO-style comments in the PR diff.")
+	fmt.Fprintf(w, "%s\n", output.Bold("USAGE"))
+	fmt.Fprintf(w, "  %s\n", "gh pr-todo [<number> | <url> | <branch>] [flags]")
+	fmt.Fprintf(w, "  %s\n\n", "gh pr-todo init [--repo | --global] [--force]")
+	fmt.Fprintf(w, "%s\n", output.Bold("COMMANDS"))
+	fmt.Fprintf(w, "  %s\n", "init    Create a default config file")
+	fmt.Fprintf(w, "  %s\n\n", "        Run 'gh pr-todo init --help' for details.")
+	fmt.Fprintf(w, "%s\n", output.Bold("FLAGS"))
 	maxLen := 0
-	pflag.VisitAll(func(f *pflag.Flag) {
+	fs.VisitAll(func(f *pflag.Flag) {
 		nameLen := len(f.Name)
 		if f.Shorthand != "" {
 			nameLen += len(f.Shorthand) + 2
@@ -287,62 +306,62 @@ func printUsage() {
 			maxLen = nameLen
 		}
 	})
-	pflag.VisitAll(func(f *pflag.Flag) {
+	fs.VisitAll(func(f *pflag.Flag) {
 		if f.Shorthand != "" {
-			fmt.Fprintf(color.Output, "  -%-*s, --%-*s %s\n", len(f.Shorthand), f.Shorthand, maxLen+2, f.Name, f.Usage)
+			fmt.Fprintf(w, "  -%-*s, --%-*s %s\n", len(f.Shorthand), f.Shorthand, maxLen+2, f.Name, f.Usage)
 		} else {
-			fmt.Fprintf(color.Output, "      --%-*s %s\n", maxLen+2, f.Name, f.Usage)
+			fmt.Fprintf(w, "      --%-*s %s\n", maxLen+2, f.Name, f.Usage)
 		}
 	})
-	fmt.Fprintln(color.Output)
-	fmt.Fprintf(color.Output, "%s\n", output.Bold("ENVIRONMENT"))
-	fmt.Fprintf(color.Output, "  %s\n", "CI               When truthy (e.g. \"1\", \"true\"), exits non-zero if any")
-	fmt.Fprintf(color.Output, "  %s\n", "                 error-level TODO is found. By default, no built-in")
-	fmt.Fprintf(color.Output, "  %s\n", "                 keyword maps to error-level, so CI does not fail.")
-	fmt.Fprintf(color.Output, "  %s\n", "                 Use --no-ci-fail to disable even if error-level types exist.")
-	fmt.Fprintf(color.Output, "  %s\n", "GITHUB_ACTIONS   When truthy, emits GitHub Actions workflow annotations.")
-	fmt.Fprintf(color.Output, "  %s\n", "                 Implies CI=true; --no-ci-fail suppresses error-level exits.")
-	fmt.Fprintf(color.Output, "  %s\n\n", "                 Only emitted in the default mode; --count and --name-only stay machine-readable.")
-	fmt.Fprintf(color.Output, "%s\n", output.Bold("OUTPUT MODES"))
-	fmt.Fprintf(color.Output, "  %s\n\n", "If --name-only and --count are both specified, --name-only takes precedence.")
-	fmt.Fprintf(color.Output, "%s\n", output.Bold("SEVERITY OVERRIDES"))
-	fmt.Fprintf(color.Output, "  %s\n", "Use --severity LEVEL=TYPE[,TYPE...] to override severities.")
-	fmt.Fprintf(color.Output, "  %s\n", "Affects workflow annotation levels and CI exits for error-level types.")
-	fmt.Fprintf(color.Output, "  %s\n\n", "Example: --severity warning=TODO,HACK --severity error=FIXME")
-	fmt.Fprintf(color.Output, "%s\n", output.Bold("IGNORE TYPES"))
-	fmt.Fprintf(color.Output, "  %s\n", "Use --ignore TYPE[,TYPE...] to exclude marker types from detection.")
-	fmt.Fprintf(color.Output, "  %s\n", "Ignored types are not parsed or reported in any mode (default output,")
-	fmt.Fprintf(color.Output, "  %s\n", "--count, --name-only, --group-by, annotations, CI failure counts).")
-	fmt.Fprintf(color.Output, "  %s\n\n", "Example: --ignore NOTE,HACK")
-	fmt.Fprintf(color.Output, "%s\n", output.Bold("CONFIGURATION"))
-	fmt.Fprintf(color.Output, "  %s\n", "Severity overrides and ignored types can be configured in YAML config files.")
-	fmt.Fprintf(color.Output, "  %s\n", "Configured custom types are detected alongside the built-in markers.")
-	fmt.Fprintf(color.Output, "  %s\n", "Schema:")
-	fmt.Fprintf(color.Output, "  %s\n", "  severity:")
-	fmt.Fprintf(color.Output, "  %s\n", "    notice|warning|error: [TYPE...]")
-	fmt.Fprintf(color.Output, "  %s\n", "  ignore:")
-	fmt.Fprintf(color.Output, "  %s\n", "    - TYPE")
-	fmt.Fprintf(color.Output, "  %s\n", "Empty lists are allowed and ignored; a type may not appear under multiple severity levels.")
-	fmt.Fprintf(color.Output, "  %s\n", "Config file paths and precedence (each existing file replaces earlier ones):")
-	fmt.Fprintf(color.Output, "  %s\n", "  1. user config dir/gh-pr-todo/config.yml (global)")
-	fmt.Fprintf(color.Output, "  %s\n", "  2. <repo>/.gh-pr-todo.yml (repo root)")
-	fmt.Fprintf(color.Output, "  %s\n", "  3. <repo>/.github/gh-pr-todo.yml (narrower repo config)")
-	fmt.Fprintf(color.Output, "  %s\n", "  4. CLI --severity and --ignore flags (highest priority)")
-	fmt.Fprintf(color.Output, "  %s\n", "When targeting another repository with --repo or a PR URL,")
-	fmt.Fprintf(color.Output, "  %s\n", "remote config replaces global config when found:")
-	fmt.Fprintf(color.Output, "  %s\n", "  1. remote PR head branch config")
-	fmt.Fprintf(color.Output, "  %s\n", "  2. remote PR base branch config")
-	fmt.Fprintf(color.Output, "  %s\n", "  3. remote default branch config")
-	fmt.Fprintf(color.Output, "  %s\n", "  4. global config (fallback only when no remote config exists)")
-	fmt.Fprintf(color.Output, "  %s\n", "  5. CLI --severity and --ignore flags (highest priority)")
-	fmt.Fprintf(color.Output, "  %s\n", "Example config:  # .gh-pr-todo.yml")
-	fmt.Fprintf(color.Output, "  %s\n", "severity:")
-	fmt.Fprintf(color.Output, "  %s\n", "  warning:")
-	fmt.Fprintf(color.Output, "  %s\n", "    - TODO")
-	fmt.Fprintf(color.Output, "  %s\n", "  error:")
-	fmt.Fprintf(color.Output, "  %s\n", "    - FIXME")
-	fmt.Fprintf(color.Output, "  %s\n", "ignore:")
-	fmt.Fprintf(color.Output, "  %s\n\n", "  - NOTE")
+	fmt.Fprintln(w)
+	fmt.Fprintf(w, "%s\n", output.Bold("ENVIRONMENT"))
+	fmt.Fprintf(w, "  %s\n", "CI               When truthy (e.g. \"1\", \"true\"), exits non-zero if any")
+	fmt.Fprintf(w, "  %s\n", "                 error-level TODO is found. By default, no built-in")
+	fmt.Fprintf(w, "  %s\n", "                 keyword maps to error-level, so CI does not fail.")
+	fmt.Fprintf(w, "  %s\n", "                 Use --no-ci-fail to disable even if error-level types exist.")
+	fmt.Fprintf(w, "  %s\n", "GITHUB_ACTIONS   When truthy, emits GitHub Actions workflow annotations.")
+	fmt.Fprintf(w, "  %s\n", "                 Implies CI=true; --no-ci-fail suppresses error-level exits.")
+	fmt.Fprintf(w, "  %s\n\n", "                 Only emitted in the default mode; --count and --name-only stay machine-readable.")
+	fmt.Fprintf(w, "%s\n", output.Bold("OUTPUT MODES"))
+	fmt.Fprintf(w, "  %s\n\n", "If --name-only and --count are both specified, --name-only takes precedence.")
+	fmt.Fprintf(w, "%s\n", output.Bold("SEVERITY OVERRIDES"))
+	fmt.Fprintf(w, "  %s\n", "Use --severity LEVEL=TYPE[,TYPE...] to override severities.")
+	fmt.Fprintf(w, "  %s\n", "Affects workflow annotation levels and CI exits for error-level types.")
+	fmt.Fprintf(w, "  %s\n\n", "Example: --severity warning=TODO,HACK --severity error=FIXME")
+	fmt.Fprintf(w, "%s\n", output.Bold("IGNORE TYPES"))
+	fmt.Fprintf(w, "  %s\n", "Use --ignore TYPE[,TYPE...] to exclude marker types from detection.")
+	fmt.Fprintf(w, "  %s\n", "Ignored types are not parsed or reported in any mode (default output,")
+	fmt.Fprintf(w, "  %s\n", "--count, --name-only, --group-by, annotations, CI failure counts).")
+	fmt.Fprintf(w, "  %s\n\n", "Example: --ignore NOTE,HACK")
+	fmt.Fprintf(w, "%s\n", output.Bold("CONFIGURATION"))
+	fmt.Fprintf(w, "  %s\n", "Severity overrides and ignored types can be configured in YAML config files.")
+	fmt.Fprintf(w, "  %s\n", "Configured custom types are detected alongside the built-in markers.")
+	fmt.Fprintf(w, "  %s\n", "Schema:")
+	fmt.Fprintf(w, "  %s\n", "  severity:")
+	fmt.Fprintf(w, "  %s\n", "    notice|warning|error: [TYPE...]")
+	fmt.Fprintf(w, "  %s\n", "  ignore:")
+	fmt.Fprintf(w, "  %s\n", "    - TYPE")
+	fmt.Fprintf(w, "  %s\n", "Empty lists are allowed and ignored; a type may not appear under multiple severity levels.")
+	fmt.Fprintf(w, "  %s\n", "Config file paths and precedence (each existing file replaces earlier ones):")
+	fmt.Fprintf(w, "  %s\n", "  1. user config dir/gh-pr-todo/config.yml (global)")
+	fmt.Fprintf(w, "  %s\n", "  2. <repo>/.gh-pr-todo.yml (repo root)")
+	fmt.Fprintf(w, "  %s\n", "  3. <repo>/.github/gh-pr-todo.yml (narrower repo config)")
+	fmt.Fprintf(w, "  %s\n", "  4. CLI --severity and --ignore flags (highest priority)")
+	fmt.Fprintf(w, "  %s\n", "When targeting another repository with --repo or a PR URL,")
+	fmt.Fprintf(w, "  %s\n", "remote config replaces global config when found:")
+	fmt.Fprintf(w, "  %s\n", "  1. remote PR head branch config")
+	fmt.Fprintf(w, "  %s\n", "  2. remote PR base branch config")
+	fmt.Fprintf(w, "  %s\n", "  3. remote default branch config")
+	fmt.Fprintf(w, "  %s\n", "  4. global config (fallback only when no remote config exists)")
+	fmt.Fprintf(w, "  %s\n", "  5. CLI --severity and --ignore flags (highest priority)")
+	fmt.Fprintf(w, "  %s\n", "Example config:  # .gh-pr-todo.yml")
+	fmt.Fprintf(w, "  %s\n", "severity:")
+	fmt.Fprintf(w, "  %s\n", "  warning:")
+	fmt.Fprintf(w, "  %s\n", "    - TODO")
+	fmt.Fprintf(w, "  %s\n", "  error:")
+	fmt.Fprintf(w, "  %s\n", "    - FIXME")
+	fmt.Fprintf(w, "  %s\n", "ignore:")
+	fmt.Fprintf(w, "  %s\n\n", "  - NOTE")
 }
 
 func runMain(fetcher ghclient.PRFetcher, repo, pr string, groupBy types.GroupBy, gha bool, policy todotype.Policy) (runResult, error) {

@@ -4,7 +4,10 @@
 package config
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -26,12 +29,42 @@ type File struct {
 	Ignore   []string            `yaml:"ignore"`
 }
 
-// Parse parses YAML config data and validates severity values and ignore list.
-// source is used in error messages to identify the file origin.
+// Parse parses YAML config data and validates top-level keys, severity values,
+// and the ignore list. source is used in error messages to identify the file origin.
 func Parse(data []byte, source string) (Config, error) {
-	var f File
-	if err := yaml.Unmarshal(data, &f); err != nil {
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil {
 		return Config{}, fmt.Errorf("%s: invalid YAML: %w", source, err)
+	}
+
+	var f File
+	if doc.Kind == yaml.DocumentNode && len(doc.Content) > 0 {
+		root := doc.Content[0]
+		if root.Kind == yaml.MappingNode {
+			for i := 0; i+1 < len(root.Content); i += 2 {
+				keyNode := root.Content[i]
+				if keyNode.Tag == "!!merge" {
+					continue
+				}
+				if keyNode.Kind != yaml.ScalarNode {
+					return Config{}, fmt.Errorf("%s: invalid non-string config key: allowed keys are severity, ignore", source)
+				}
+				if keyNode.Tag != "!!str" {
+					return Config{}, fmt.Errorf("%s: unknown config key %q: allowed keys are severity, ignore", source, keyNode.Value)
+				}
+				switch keyNode.Value {
+				case "severity", "ignore":
+				default:
+					return Config{}, fmt.Errorf("%s: unknown config key %q: allowed keys are severity, ignore", source, keyNode.Value)
+				}
+			}
+		}
+
+		dec := yaml.NewDecoder(bytes.NewReader(data))
+		dec.KnownFields(true)
+		if err := dec.Decode(&f); err != nil && !errors.Is(err, io.EOF) {
+			return Config{}, fmt.Errorf("%s: invalid YAML: %w", source, err)
+		}
 	}
 
 	cfg := Config{Found: true}

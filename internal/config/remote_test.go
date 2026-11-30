@@ -229,6 +229,38 @@ func TestLoadRemote(t *testing.T) {
 		}
 	})
 
+	t.Run("unknown top-level key in remote config returns source-rich error", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			path string
+		}{
+			{name: "narrow remote config", path: ".github/gh-pr-todo.yml"},
+			{name: "root remote config", path: ".gh-pr-todo.yml"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				fetcher := &fakeFetcher{
+					refs: RemoteConfigRefs{
+						DefaultBranchRef: "main",
+						DefaultRepo:      "owner/repo",
+					},
+					fileContents: map[string]map[string][]byte{
+						"owner/repo:main": {
+							tc.path: []byte("severty:\n  error:\n    - TODO\n"),
+						},
+					},
+				}
+				_, err := LoadRemote(fetcher, "owner/repo", "")
+				if err == nil {
+					t.Fatalf("LoadRemote() expected error for unknown key in %s, got nil", tc.path)
+				}
+				wantSource := "owner/repo:main:" + tc.path
+				if got := err.Error(); !strings.Contains(got, wantSource) || !strings.Contains(got, "severty") || !strings.Contains(got, "unknown config key") {
+					t.Fatalf("LoadRemote() error = %q, want source %q and unknown key", got, wantSource)
+				}
+			})
+		}
+	})
+
 	t.Run("missing default refs skips scope", func(t *testing.T) {
 		fetcher := &fakeFetcher{
 			refs: RemoteConfigRefs{

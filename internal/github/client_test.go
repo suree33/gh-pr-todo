@@ -300,7 +300,7 @@ func TestFetchRemoteConfigRefs(t *testing.T) {
 	}
 	wantCalls := [][]string{
 		{"repo", "view", "github.example.com/owner/repo", "--json", "defaultBranchRef,nameWithOwner"},
-		{"pr", "view", "--json", "baseRefName,headRefOid,headRepository", "-R", "github.example.com/owner/repo", "42"},
+		{"pr", "view", "--json", "baseRefName,headRefOid,headRepository,headRepositoryOwner", "-R", "github.example.com/owner/repo", "42"},
 	}
 	if !reflect.DeepEqual(calls, wantCalls) {
 		t.Fatalf("ghExec calls = %v, expected %v", calls, wantCalls)
@@ -310,6 +310,27 @@ func TestFetchRemoteConfigRefs(t *testing.T) {
 	}
 	if refs.DefaultBranchRef != "main" || refs.BaseBranchRef != "release" || refs.HeadRefOid != "abc123" {
 		t.Fatalf("refs = %+v", refs)
+	}
+}
+
+func TestFetchRemoteConfigRefsOlderGH(t *testing.T) {
+	withGhExec(t, func(args ...string) (bytes.Buffer, bytes.Buffer, error) {
+		switch args[0] {
+		case "repo":
+			return *bytes.NewBufferString(`{"defaultBranchRef":{"name":"main"},"nameWithOwner":"owner/repo"}`), bytes.Buffer{}, nil
+		case "pr":
+			return *bytes.NewBufferString(`{"baseRefName":"main","headRefOid":"abc123","headRepository":{"id":"R_123","name":"repo"},"headRepositoryOwner":{"login":"fork"}}`), bytes.Buffer{}, nil
+		default:
+			return bytes.Buffer{}, bytes.Buffer{}, errors.New("unexpected call")
+		}
+	})
+
+	refs, err := NewClient().FetchRemoteConfigRefs("github.example.com/owner/repo", "42")
+	if err != nil {
+		t.Fatalf("FetchRemoteConfigRefs() unexpected error: %v", err)
+	}
+	if refs.HeadRepo != "github.example.com/fork/repo" || refs.HeadRefOid != "abc123" {
+		t.Fatalf("head repo = %q, head ref = %q; want github.example.com/fork/repo at abc123", refs.HeadRepo, refs.HeadRefOid)
 	}
 }
 
@@ -516,7 +537,7 @@ func TestFetchChangedFileContents(t *testing.T) {
 		if len(calls) != 1 {
 			t.Fatalf("expected 1 ghExec call, got %d: %v", len(calls), calls)
 		}
-		expectedFirst := []string{"pr", "view", "--json", "headRefOid,headRepository", "-R", "o/r", "1"}
+		expectedFirst := []string{"pr", "view", "--json", "headRefOid,headRepository,headRepositoryOwner", "-R", "o/r", "1"}
 		if !reflect.DeepEqual(calls[0], expectedFirst) {
 			t.Fatalf("first call args = %v, expected %v", calls[0], expectedFirst)
 		}
@@ -649,6 +670,31 @@ index 0000000..1111111 100644
 			t.Fatalf("expected bar.go to be absent (fetch failed), got map=%v", got)
 		}
 	})
+}
+
+func TestFetchChangedFileContentsOlderGH(t *testing.T) {
+	withGhExec(t, func(args ...string) (bytes.Buffer, bytes.Buffer, error) {
+		return *bytes.NewBufferString(`{"headRefOid":"abc123","headRepository":{"id":"R_123","name":"repo"},"headRepositoryOwner":{"login":"fork"}}`), bytes.Buffer{}, nil
+	})
+	client := &fakeRESTClient{handler: func(method, path string) (*http.Response, error) {
+		response, _ := newRESTResponse([]byte("file contents"))
+		return response, nil
+	}}
+	withRESTClientFactory(t, func(host string) (restClient, error) {
+		return client, nil
+	})
+
+	got, err := NewClient().FetchChangedFileContents("owner/repo", "42", sampleDiff, defaultTypes)
+	if err != nil {
+		t.Fatalf("FetchChangedFileContents() unexpected error: %v", err)
+	}
+	if string(got["foo.go"]) != "file contents" {
+		t.Fatalf("foo.go content = %q, want file contents", got["foo.go"])
+	}
+	wantRequests := []fakeRESTRequest{{method: http.MethodGet, path: "repos/fork/repo/contents/foo.go?ref=abc123"}}
+	if requests := client.requestsSnapshot(); !reflect.DeepEqual(requests, wantRequests) {
+		t.Fatalf("REST requests = %v, expected %v", requests, wantRequests)
+	}
 }
 
 func TestFetchChangedFileContentsFiltersPaths(t *testing.T) {

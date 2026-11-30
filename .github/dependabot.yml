@@ -17,5 +17,7 @@ updates:
       interval: daily
   - package-ecosystem: docker
     directory: /.github/actionlint
+    cooldown:
+      default-days: 7
     schedule:
       interval: daily

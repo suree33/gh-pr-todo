@@ -29,7 +29,28 @@ type Config struct {
 type File struct {
 	Severity    map[string][]string `yaml:"severity"`
 	Ignore      []string            `yaml:"ignore"`
-	IgnorePaths []string            `yaml:"ignore_paths"`
+	IgnorePaths stringList          `yaml:"ignore_paths"`
+}
+
+type stringList []string
+
+func (l *stringList) UnmarshalYAML(value *yaml.Node) error {
+	if value.Kind != yaml.SequenceNode {
+		return fmt.Errorf("expected a sequence")
+	}
+	items := make([]string, 0, len(value.Content))
+	for _, entry := range value.Content {
+		if entry.Tag == "!!null" {
+			return fmt.Errorf("ignore_paths entry is empty")
+		}
+		var item string
+		if err := entry.Decode(&item); err != nil {
+			return err
+		}
+		items = append(items, item)
+	}
+	*l = items
+	return nil
 }
 
 // Parse parses YAML config data and validates top-level keys, severity values,
@@ -146,17 +167,6 @@ func validateTopLevelKeys(mapping *yaml.Node, source string, seen map[*yaml.Node
 		case "severity", "ignore", "ignore_paths":
 		default:
 			return fmt.Errorf("%s: unknown config key %q: allowed keys are severity, ignore, ignore_paths", source, keyNode.Value)
-		}
-		if keyNode.Value == "ignore_paths" {
-			valNode := derefAlias(mapping.Content[i+1])
-			if valNode.Kind == yaml.SequenceNode {
-				for _, entry := range valNode.Content {
-					entry = derefAlias(entry)
-					if entry.Tag == "!!null" {
-						return fmt.Errorf("%s: ignore_paths entry is empty", source)
-					}
-				}
-			}
 		}
 	}
 	return nil

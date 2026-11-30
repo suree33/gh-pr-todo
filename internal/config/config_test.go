@@ -321,6 +321,17 @@ func TestParse(t *testing.T) {
 		}
 	})
 
+	t.Run("explicit ignore_paths overrides null entries in inline merge", func(t *testing.T) {
+		data := []byte("<<:\n  ignore_paths:\n    -\nignore_paths:\n  - vendor/**\n")
+		cfg, err := Parse(data, "/my/config.yml")
+		if err != nil {
+			t.Fatalf("Parse() unexpected error: %v", err)
+		}
+		if !reflect.DeepEqual(cfg.IgnorePaths, []string{"vendor/**"}) {
+			t.Fatalf("IgnorePaths = %v, want [vendor/**]", cfg.IgnorePaths)
+		}
+	})
+
 	t.Run("comment-only and whitespace-only YAML returns empty config", func(t *testing.T) {
 		for _, tc := range []struct {
 			name string

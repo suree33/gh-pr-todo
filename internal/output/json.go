@@ -9,7 +9,7 @@ import (
 	"github.com/Suree33/gh-pr-todo/pkg/types"
 )
 
-// workflowCommandSafeString prevents literal legacy workflow command prefixes in Actions logs without changing the decoded JSON value.
+// workflowCommandSafeString prevents literal workflow command sequences in Actions logs without changing the decoded JSON value.
 type workflowCommandSafeString string
 
 func (s workflowCommandSafeString) MarshalJSON() ([]byte, error) {
@@ -17,7 +17,9 @@ func (s workflowCommandSafeString) MarshalJSON() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return bytes.ReplaceAll(encoded, []byte("##["), []byte(`#\u0023[`)), nil
+	encoded = bytes.ReplaceAll(encoded, []byte("##["), []byte(`#\u0023[`))
+	encoded = bytes.ReplaceAll(encoded, []byte("::"), []byte(`:\u003a`))
+	return encoded, nil
 }
 
 type jsonTODO struct {

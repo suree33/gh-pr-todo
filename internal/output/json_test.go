@@ -95,12 +95,12 @@ func TestWriteJSONEncodesControlCharacters(t *testing.T) {
 	}
 }
 
-func TestWriteJSONEscapesLegacyWorkflowCommandPrefix(t *testing.T) {
+func TestWriteJSONEscapesWorkflowCommandSequences(t *testing.T) {
 	todos := []types.TODO{
 		{
 			Filename: "src/##[set-output].go",
 			Line:     5,
-			Comment:  "// TODO: ##[set-output name=todo-count;]0",
+			Comment:  "// TODO: ##[set-output name=todo-count;]0 ::warning::x",
 			Type:     "TODO",
 		},
 	}
@@ -111,6 +111,9 @@ func TestWriteJSONEscapesLegacyWorkflowCommandPrefix(t *testing.T) {
 	}
 	if strings.Contains(buf.String(), "##[") {
 		t.Fatalf("WriteJSON() output contains a literal legacy workflow command prefix: %q", buf.String())
+	}
+	if strings.Contains(buf.String(), "::") {
+		t.Fatalf("WriteJSON() output contains a literal modern workflow command separator: %q", buf.String())
 	}
 
 	var decoded struct {

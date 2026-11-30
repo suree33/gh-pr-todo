@@ -1,14 +1,15 @@
-package internal
+package detect
 
 import (
 	"reflect"
-	"strconv"
 	"testing"
 
+	diffpkg "github.com/Suree33/gh-pr-todo/internal/diff"
 	"github.com/Suree33/gh-pr-todo/pkg/types"
 )
 
-func TestParseDiff(t *testing.T) {
+func TestExtractTODOsFromAddedLines(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name     string
 		input    string
@@ -324,15 +325,16 @@ index 1234567..abcdefg 100644
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result := ParseDiff(tt.input)
+			result := ExtractTODOs(diffpkg.Parse(tt.input), nil, defaultTypesForPathTest)
 			if !reflect.DeepEqual(result, tt.expected) {
-				t.Errorf("ParseDiff() = %+v, expected %+v", result, tt.expected)
+				t.Errorf("ExtractTODOs() = %+v, expected %+v", result, tt.expected)
 			}
 		})
 	}
 }
 
-func TestParseDiffWithContents(t *testing.T) {
+func TestExtractTODOsWithContents(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name     string
 		diff     string
@@ -504,112 +506,16 @@ index 1234567..abcdefg 100644
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result := ParseDiffWithContents(tt.diff, tt.files)
+			result := ExtractTODOs(diffpkg.Parse(tt.diff), tt.files, defaultTypesForPathTest)
 			if !reflect.DeepEqual(result, tt.expected) {
-				t.Errorf("ParseDiffWithContents() = %+v, expected %+v", result, tt.expected)
-			}
-		})
-	}
-}
-
-func TestExtractFileChanges_DeletedFileAfterModified(t *testing.T) {
-	tests := []struct {
-		name     string
-		diff     string
-		expected []fileChange
-	}{
-		{
-			name: "Deleted file after modified file does not add spurious ranges",
-			diff: `diff --git a/main.go b/main.go
-index 1234567..abcdefg 100644
---- a/main.go
-+++ b/main.go
-@@ -1,3 +1,4 @@
- package main
- 
-+// TODO: implement
- func main() {}
-diff --git a/removed.go b/removed.go
-deleted file mode 100644
-index abcdefg..0000000
---- a/removed.go
-+++ /dev/null
-@@ -1,3 +0,0 @@
--package main
--
--func old() {}`,
-			expected: []fileChange{
-				{
-					path:        "main.go",
-					addedRanges: []lineRange{{start: 3, end: 3}},
-				},
-			},
-		},
-		{
-			name: "Multiple deleted files after modified file",
-			diff: `diff --git a/main.go b/main.go
-index 1234567..abcdefg 100644
---- a/main.go
-+++ b/main.go
-@@ -1,3 +1,4 @@
- package main
- 
-+var x = 1
- func main() {}
-diff --git a/a.go b/a.go
-deleted file mode 100644
-index abcdefg..0000000
---- a/a.go
-+++ /dev/null
-@@ -1,2 +0,0 @@
--package main
--func a() {}
-diff --git a/b.go b/b.go
-deleted file mode 100644
-index abcdefg..0000000
---- a/b.go
-+++ /dev/null
-@@ -1,2 +0,0 @@
--package main
--func b() {}`,
-			expected: []fileChange{
-				{
-					path:        "main.go",
-					addedRanges: []lineRange{{start: 3, end: 3}},
-				},
-			},
-		},
-		{
-			name: "Added line that looks like a +++ header is counted normally",
-			diff: `diff --git a/main.go b/main.go
-index 1234567..abcdefg 100644
---- a/main.go
-+++ b/main.go
-@@ -1,2 +1,4 @@
- one
-+++ not-a-header
-+two
- three`,
-			expected: []fileChange{
-				{
-					path:        "main.go",
-					addedRanges: []lineRange{{start: 2, end: 3}},
-				},
-			},
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := extractFileChanges(tt.diff)
-			if !reflect.DeepEqual(result, tt.expected) {
-				t.Errorf("extractFileChanges() = %+v, expected %+v", result, tt.expected)
+				t.Errorf("ExtractTODOs() = %+v, expected %+v", result, tt.expected)
 			}
 		})
 	}
 }
 
 func TestTodoRegex(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name     string
 		input    string
@@ -654,51 +560,8 @@ func TestTodoRegex(t *testing.T) {
 	}
 }
 
-func TestHunkRegex(t *testing.T) {
-	tests := []struct {
-		name      string
-		input     string
-		matches   bool
-		startLine int
-	}{
-		{"Basic hunk", "@@ -1,3 +1,4 @@", true, 1},
-		{"Single line", "@@ -5 +5,2 @@", true, 5},
-		{"Large line numbers", "@@ -100,50 +150,75 @@", true, 150},
-		{"With context", "@@ -10,5 +15,8 @@ func test() {", true, 15},
-		{"Invalid hunk", "not a hunk header", false, 0},
-		{"Partial hunk", "@@ -1,3", false, 0},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			matches := hunkRegex.FindStringSubmatch(tt.input)
-			if tt.matches {
-				if len(matches) < 2 {
-					t.Errorf("Expected regex to match %q, but it didn't", tt.input)
-					return
-				}
-				startLine := 0
-				if len(matches[1]) > 0 {
-					var err error
-					startLine, err = strconv.Atoi(matches[1])
-					if err != nil {
-						t.Errorf("Failed to parse start line %q: %v", matches[1], err)
-						return
-					}
-				}
-				if startLine != tt.startLine {
-					t.Errorf("Expected start line %d, got %d", tt.startLine, startLine)
-				}
-			} else {
-				if len(matches) > 0 {
-					t.Errorf("Expected regex not to match %q, but it matched", tt.input)
-				}
-			}
-		})
-	}
-}
-
 func TestCompileTODORegexTypeBoundaries(t *testing.T) {
+	t.Parallel()
 	t.Run("prefers longer type names", func(t *testing.T) {
 		re := compileTODORegex([]string{"TODO", "TODO2"})
 		matches := re.FindStringSubmatch("// TODO2: longer marker")
@@ -725,7 +588,8 @@ func TestCompileTODORegexTypeBoundaries(t *testing.T) {
 	})
 }
 
-func TestParseDiffWithTypesDetectsCustomType(t *testing.T) {
+func TestExtractTODOsDetectsCustomType(t *testing.T) {
+	t.Parallel()
 	diff := "diff --git a/security.go b/security.go\n" +
 		"index 1234567..abcdefg 100644\n" +
 		"--- a/security.go\n" +
@@ -736,7 +600,7 @@ func TestParseDiffWithTypesDetectsCustomType(t *testing.T) {
 		"+// SECURITY: review token handling\n" +
 		" func main() {}"
 
-	result := ParseDiffWithTypes(diff, []string{"TODO", "SECURITY"})
+	result := ExtractTODOs(diffpkg.Parse(diff), nil, []string{"TODO", "SECURITY"})
 	expected := []types.TODO{
 		{
 			Filename: "security.go",
@@ -746,11 +610,12 @@ func TestParseDiffWithTypesDetectsCustomType(t *testing.T) {
 		},
 	}
 	if !reflect.DeepEqual(result, expected) {
-		t.Fatalf("ParseDiffWithTypes() = %+v, expected %+v", result, expected)
+		t.Fatalf("ExtractTODOs() = %+v, expected %+v", result, expected)
 	}
 }
 
-func TestParseDiffWithTypesHandlesAddedHeaderPrefix(t *testing.T) {
+func TestExtractTODOsHandlesAddedHeaderPrefix(t *testing.T) {
+	t.Parallel()
 	diff := `diff --git a/config.xyz b/config.xyz
 --- a/config.xyz
 +++ b/config.xyz
@@ -763,18 +628,19 @@ func TestParseDiffWithTypesHandlesAddedHeaderPrefix(t *testing.T) {
 		Type:     "TODO",
 	}}
 
-	got := ParseDiffWithTypes(diff, []string{"TODO"})
+	got := ExtractTODOs(diffpkg.Parse(diff), nil, []string{"TODO"})
 	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("ParseDiffWithTypes() = %+v, expected %+v", got, want)
+		t.Fatalf("ExtractTODOs() = %+v, expected %+v", got, want)
 	}
 
-	got = ParseDiffWithContentsAndTypes(diff, map[string][]byte{}, []string{"TODO"})
+	got = ExtractTODOs(diffpkg.Parse(diff), map[string][]byte{}, []string{"TODO"})
 	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("ParseDiffWithContentsAndTypes() = %+v, expected %+v", got, want)
+		t.Fatalf("ExtractTODOs() = %+v, expected %+v", got, want)
 	}
 }
 
 func TestExtractPathsRequiringContents(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name      string
 		diff      string
@@ -876,7 +742,7 @@ diff --git a/main.go b/main.go
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := ExtractPathsRequiringContents(tt.diff, tt.todoTypes)
+			got := PathsRequiringContents(diffpkg.Parse(tt.diff), tt.todoTypes)
 			if !reflect.DeepEqual(got, tt.expected) {
 				t.Fatalf("ExtractPathsRequiringContents() = %v, expected %v", got, tt.expected)
 			}
@@ -885,14 +751,13 @@ diff --git a/main.go b/main.go
 }
 
 func TestQuotedDiffPaths(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
-		name             string
-		diff             string
-		files            map[string][]byte
-		wantChangedPaths []string
-		wantFileChanges  []fileChange
-		wantParseDiff    []types.TODO
-		wantWithContents []types.TODO
+		name               string
+		diff               string
+		files              map[string][]byte
+		wantAddedLineTODOs []types.TODO
+		wantWithContents   []types.TODO
 	}{
 		{
 			name: "git core.quotePath=true UTF-8 path",
@@ -903,12 +768,8 @@ func TestQuotedDiffPaths(t *testing.T) {
 				"+++ \"b/\\346\\227\\245\\346\\234\\254\\350\\252\\236.txt\"\n" +
 				"@@ -0,0 +1 @@\n" +
 				"+# TODO: quoted path repro\n",
-			files:            map[string][]byte{},
-			wantChangedPaths: []string{"日本語.txt"},
-			wantFileChanges: []fileChange{
-				{path: "日本語.txt", addedRanges: []lineRange{{start: 1, end: 1}}},
-			},
-			wantParseDiff: []types.TODO{
+			files: map[string][]byte{},
+			wantAddedLineTODOs: []types.TODO{
 				{Filename: "日本語.txt", Line: 1, Comment: "# TODO: quoted path repro", Type: "TODO"},
 			},
 			wantWithContents: []types.TODO{
@@ -924,12 +785,8 @@ func TestQuotedDiffPaths(t *testing.T) {
 				"+++ b/日本語.txt\n" +
 				"@@ -0,0 +1 @@\n" +
 				"+# TODO: unquoted path repro\n",
-			files:            map[string][]byte{},
-			wantChangedPaths: []string{"日本語.txt"},
-			wantFileChanges: []fileChange{
-				{path: "日本語.txt", addedRanges: []lineRange{{start: 1, end: 1}}},
-			},
-			wantParseDiff: []types.TODO{
+			files: map[string][]byte{},
+			wantAddedLineTODOs: []types.TODO{
 				{Filename: "日本語.txt", Line: 1, Comment: "# TODO: unquoted path repro", Type: "TODO"},
 			},
 			wantWithContents: []types.TODO{
@@ -958,12 +815,7 @@ func TestQuotedDiffPaths(t *testing.T) {
 				"normal.go": []byte("package main\n// TODO: normal file\nfunc main() {}\n"),
 				"日本語.go":    []byte("package main\n// FIXME: quoted go file\n"),
 			},
-			wantChangedPaths: []string{"normal.go", "日本語.go"},
-			wantFileChanges: []fileChange{
-				{path: "normal.go", addedRanges: []lineRange{{start: 2, end: 2}}},
-				{path: "日本語.go", addedRanges: []lineRange{{start: 1, end: 2}}},
-			},
-			wantParseDiff: []types.TODO{
+			wantAddedLineTODOs: []types.TODO{
 				{Filename: "normal.go", Line: 2, Comment: "// TODO: normal file", Type: "TODO"},
 				{Filename: "日本語.go", Line: 2, Comment: "// FIXME: quoted go file", Type: "FIXME"},
 			},
@@ -984,11 +836,7 @@ func TestQuotedDiffPaths(t *testing.T) {
 			files: map[string][]byte{
 				"dir/a\"b\\c\td.go": []byte("package dir\n// TODO: escaped chars\n"),
 			},
-			wantChangedPaths: []string{"dir/a\"b\\c\td.go"},
-			wantFileChanges: []fileChange{
-				{path: "dir/a\"b\\c\td.go", addedRanges: []lineRange{{start: 1, end: 2}}},
-			},
-			wantParseDiff: []types.TODO{
+			wantAddedLineTODOs: []types.TODO{
 				{Filename: "dir/a\"b\\c\td.go", Line: 2, Comment: "// TODO: escaped chars", Type: "TODO"},
 			},
 			wantWithContents: []types.TODO{
@@ -1013,12 +861,7 @@ func TestQuotedDiffPaths(t *testing.T) {
 				"a b.go":      []byte("package main\n// TODO: space path\n"),
 				"日本語 file.go": []byte("package main\n// HACK: quoted space path\n"),
 			},
-			wantChangedPaths: []string{"a b.go", "日本語 file.go"},
-			wantFileChanges: []fileChange{
-				{path: "a b.go", addedRanges: []lineRange{{start: 1, end: 2}}},
-				{path: "日本語 file.go", addedRanges: []lineRange{{start: 1, end: 2}}},
-			},
-			wantParseDiff: []types.TODO{
+			wantAddedLineTODOs: []types.TODO{
 				{Filename: "a b.go", Line: 2, Comment: "// TODO: space path", Type: "TODO"},
 				{Filename: "日本語 file.go", Line: 2, Comment: "// HACK: quoted space path", Type: "HACK"},
 			},
@@ -1034,12 +877,8 @@ func TestQuotedDiffPaths(t *testing.T) {
 				"+++ b/notes.txt\n" +
 				"@@ -0,0 +1 @@\n" +
 				"+++ \"b/fake.txt\" # TODO: literal line\n",
-			files:            map[string][]byte{},
-			wantChangedPaths: []string{"notes.txt"},
-			wantFileChanges: []fileChange{
-				{path: "notes.txt", addedRanges: []lineRange{{start: 1, end: 1}}},
-			},
-			wantParseDiff: []types.TODO{
+			files: map[string][]byte{},
+			wantAddedLineTODOs: []types.TODO{
 				{Filename: "notes.txt", Line: 1, Comment: "# TODO: literal line", Type: "TODO"},
 			},
 			wantWithContents: []types.TODO{
@@ -1064,11 +903,7 @@ func TestQuotedDiffPaths(t *testing.T) {
 			files: map[string][]byte{
 				"normal.go": []byte("package main\n// TODO: normal file\nfunc main() {}\n"),
 			},
-			wantChangedPaths: []string{"normal.go"},
-			wantFileChanges: []fileChange{
-				{path: "normal.go", addedRanges: []lineRange{{start: 2, end: 2}}},
-			},
-			wantParseDiff: []types.TODO{
+			wantAddedLineTODOs: []types.TODO{
 				{Filename: "normal.go", Line: 2, Comment: "// TODO: normal file", Type: "TODO"},
 			},
 			wantWithContents: []types.TODO{
@@ -1079,17 +914,11 @@ func TestQuotedDiffPaths(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := ExtractChangedPaths(tt.diff); !reflect.DeepEqual(got, tt.wantChangedPaths) {
-				t.Errorf("ExtractChangedPaths() = %#v, expected %#v", got, tt.wantChangedPaths)
+			if got := ExtractTODOs(diffpkg.Parse(tt.diff), nil, defaultTypesForPathTest); !reflect.DeepEqual(got, tt.wantAddedLineTODOs) {
+				t.Errorf("ExtractTODOs() = %#v, expected %#v", got, tt.wantAddedLineTODOs)
 			}
-			if got := extractFileChanges(tt.diff); !reflect.DeepEqual(got, tt.wantFileChanges) {
-				t.Errorf("extractFileChanges() = %#v, expected %#v", got, tt.wantFileChanges)
-			}
-			if got := ParseDiff(tt.diff); !reflect.DeepEqual(got, tt.wantParseDiff) {
-				t.Errorf("ParseDiff() = %#v, expected %#v", got, tt.wantParseDiff)
-			}
-			if got := ParseDiffWithContents(tt.diff, tt.files); !reflect.DeepEqual(got, tt.wantWithContents) {
-				t.Errorf("ParseDiffWithContents() = %#v, expected %#v", got, tt.wantWithContents)
+			if got := ExtractTODOs(diffpkg.Parse(tt.diff), tt.files, defaultTypesForPathTest); !reflect.DeepEqual(got, tt.wantWithContents) {
+				t.Errorf("ExtractTODOs() = %#v, expected %#v", got, tt.wantWithContents)
 			}
 		})
 	}

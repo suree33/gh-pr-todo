@@ -3,6 +3,7 @@ package output
 
 import (
 	"fmt"
+	"io"
 	"maps"
 	"slices"
 	"strconv"
@@ -21,6 +22,15 @@ var (
 	Magenta = color.New(color.FgMagenta).SprintFunc()
 )
 
+// Grouping selects how PrintTODOs groups TODOs in its output.
+type Grouping string
+
+const (
+	GroupingNone Grouping = ""
+	GroupingFile Grouping = "file"
+	GroupingType Grouping = "type"
+)
+
 const (
 	legacyWorkflowCommandPrefix        = "##["
 	escapedLegacyWorkflowCommandPrefix = "#%23["
@@ -28,14 +38,14 @@ const (
 	escapedModernWorkflowCommandPrefix = ":%3A"
 )
 
-func PrintTODOs(todos []types.TODO, groupBy types.GroupBy, escapeWorkflowCommands bool) {
-	switch groupBy {
-	case types.GroupByNone:
-		printFlat(todos, escapeWorkflowCommands)
-	case types.GroupByFile:
-		printGroupedByFile(todos, escapeWorkflowCommands)
-	case types.GroupByType:
-		printGroupedByType(todos, escapeWorkflowCommands)
+func PrintTODOs(w io.Writer, todos []types.TODO, grouping Grouping, escapeWorkflowCommands bool) {
+	switch grouping {
+	case GroupingNone:
+		printFlat(w, todos, escapeWorkflowCommands)
+	case GroupingFile:
+		printGroupedByFile(w, todos, escapeWorkflowCommands)
+	case GroupingType:
+		printGroupedByType(w, todos, escapeWorkflowCommands)
 	}
 }
 
@@ -45,10 +55,7 @@ func isControlRune(r rune) bool {
 
 // sanitizeTerminalText escapes ASCII and C1 control characters (such as
 // newlines and ANSI escape bytes) so PR-controlled text cannot inject terminal
-// escapes or split line-oriented output. When escapeWorkflowCommands is true,
-// it also neutralizes GitHub Actions workflow command prefixes because the
-// runner recognizes legacy commands anywhere in a line and modern commands
-// after leading whitespace.
+// escapes or split line-oriented output.
 func sanitizeTerminalText(text string, escapeWorkflowCommands bool) string {
 	sanitized := sanitizeTerminalControlCharacters(text)
 	if escapeWorkflowCommands {
@@ -109,7 +116,7 @@ func escapeWorkflowCommandPrefixes(text string) string {
 	return text[:offset] + escapedModernWorkflowCommandPrefix + text[offset+len(modernWorkflowCommandPrefix):]
 }
 
-func PrintFileNames(todos []types.TODO, escapeWorkflowCommands bool) {
+func PrintFileNames(w io.Writer, todos []types.TODO, escapeWorkflowCommands bool) {
 	if len(todos) == 0 {
 		return
 	}
@@ -120,22 +127,22 @@ func PrintFileNames(todos []types.TODO, escapeWorkflowCommands bool) {
 	fileNames := slices.Collect(maps.Keys(files))
 	slices.Sort(fileNames)
 	for _, file := range fileNames {
-		fmt.Fprintln(color.Output, sanitizeTerminalText(file, escapeWorkflowCommands))
+		fmt.Fprintln(w, sanitizeTerminalText(file, escapeWorkflowCommands))
 	}
 }
 
-func PrintCount(todos []types.TODO) {
-	fmt.Fprintln(color.Output, len(todos))
+func PrintCount(w io.Writer, todos []types.TODO) {
+	fmt.Fprintln(w, len(todos))
 }
 
-func printFlat(todos []types.TODO, escapeWorkflowCommands bool) {
+func printFlat(w io.Writer, todos []types.TODO, escapeWorkflowCommands bool) {
 	for _, todo := range todos {
-		fmt.Fprintf(color.Output, "* %s\n", Blue(sanitizeTerminalText(todo.Filename, escapeWorkflowCommands)+":"+strconv.Itoa(todo.Line)))
-		fmt.Fprintf(color.Output, "  %s\n\n", sanitizeTerminalText(todo.Comment, escapeWorkflowCommands))
+		fmt.Fprintf(w, "* %s\n", Blue(sanitizeTerminalText(todo.Filename, escapeWorkflowCommands)+":"+strconv.Itoa(todo.Line)))
+		fmt.Fprintf(w, "  %s\n\n", sanitizeTerminalText(todo.Comment, escapeWorkflowCommands))
 	}
 }
 
-func printGroupedByFile(todos []types.TODO, escapeWorkflowCommands bool) {
+func printGroupedByFile(w io.Writer, todos []types.TODO, escapeWorkflowCommands bool) {
 	files := make(map[string][]types.TODO)
 	maxLineNumberLen := 0
 	for _, todo := range todos {
@@ -147,16 +154,16 @@ func printGroupedByFile(todos []types.TODO, escapeWorkflowCommands bool) {
 	fileNames := slices.Collect(maps.Keys(files))
 	slices.Sort(fileNames)
 	for _, filename := range fileNames {
-		fmt.Fprintf(color.Output, "* %s\n", Blue(sanitizeTerminalText(filename, escapeWorkflowCommands)))
+		fmt.Fprintf(w, "* %s\n", Blue(sanitizeTerminalText(filename, escapeWorkflowCommands)))
 		for _, todo := range files[filename] {
 			lineStr := strconv.Itoa(todo.Line)
-			fmt.Fprintf(color.Output, "  %s%s: %s\n", strings.Repeat(" ", maxLineNumberLen-len(lineStr)), Green(lineStr), sanitizeTerminalText(todo.Comment, escapeWorkflowCommands))
+			fmt.Fprintf(w, "  %s%s: %s\n", strings.Repeat(" ", maxLineNumberLen-len(lineStr)), Green(lineStr), sanitizeTerminalText(todo.Comment, escapeWorkflowCommands))
 		}
-		fmt.Fprintln(color.Output)
+		fmt.Fprintln(w)
 	}
 }
 
-func printGroupedByType(todos []types.TODO, escapeWorkflowCommands bool) {
+func printGroupedByType(w io.Writer, todos []types.TODO, escapeWorkflowCommands bool) {
 	todoTypes := make(map[string][]types.TODO)
 	for _, todo := range todos {
 		todoTypes[todo.Type] = append(todoTypes[todo.Type], todo)
@@ -165,10 +172,10 @@ func printGroupedByType(todos []types.TODO, escapeWorkflowCommands bool) {
 	slices.Sort(todoTypeKeys)
 	for _, todoType := range todoTypeKeys {
 		todos := todoTypes[todoType]
-		fmt.Fprintf(color.Output, "%s%s%s\n", Bold("["), Bold(Magenta(sanitizeTerminalText(todoType, escapeWorkflowCommands))), Bold("]"))
+		fmt.Fprintf(w, "%s%s%s\n", Bold("["), Bold(Magenta(sanitizeTerminalText(todoType, escapeWorkflowCommands))), Bold("]"))
 		for _, todo := range todos {
-			fmt.Fprintf(color.Output, "* %s\n", Blue(sanitizeTerminalText(todo.Filename, escapeWorkflowCommands)+":"+strconv.Itoa(todo.Line)))
-			fmt.Fprintf(color.Output, "  %s\n\n", sanitizeTerminalText(todo.Comment, escapeWorkflowCommands))
+			fmt.Fprintf(w, "* %s\n", Blue(sanitizeTerminalText(todo.Filename, escapeWorkflowCommands)+":"+strconv.Itoa(todo.Line)))
+			fmt.Fprintf(w, "  %s\n\n", sanitizeTerminalText(todo.Comment, escapeWorkflowCommands))
 		}
 	}
 }

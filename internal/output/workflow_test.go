@@ -1,6 +1,7 @@
 package output
 
 import (
+	"io"
 	"testing"
 
 	"github.com/Suree33/gh-pr-todo/internal/todotype"
@@ -8,6 +9,7 @@ import (
 )
 
 func TestPrintWorkflowCommands(t *testing.T) {
+	t.Parallel()
 	todos := []types.TODO{
 		{Filename: "a.go", Line: 5, Comment: "// TODO: a", Type: "TODO"},
 		{Filename: "b.go", Line: 20, Comment: "// FIXME: b", Type: "FIXME"},
@@ -24,8 +26,8 @@ func TestPrintWorkflowCommands(t *testing.T) {
 		"::warning file=e.go,line=11,title=BUG::// BUG: e\n" +
 		"::notice file=f.go,line=1,title=NOTE::// NOTE: f\n"
 
-	got := captureOutput(t, func() {
-		PrintWorkflowCommands(todos, todotype.DefaultPolicy())
+	got := captureOutput(t, func(w io.Writer) {
+		PrintWorkflowCommands(w, todos, todotype.DefaultPolicy())
 	})
 	if got != want {
 		t.Fatalf("PrintWorkflowCommands() output mismatch\ngot:  %q\nwant: %q", got, want)
@@ -33,6 +35,7 @@ func TestPrintWorkflowCommands(t *testing.T) {
 }
 
 func TestPrintWorkflowCommandsWithPolicy(t *testing.T) {
+	t.Parallel()
 	policy := todotype.DefaultPolicy().WithSeverity("TODO", todotype.SeverityWarning)
 
 	todos := []types.TODO{
@@ -43,8 +46,8 @@ func TestPrintWorkflowCommandsWithPolicy(t *testing.T) {
 	want := "::warning file=a.go,line=5,title=TODO::// TODO: a\n" +
 		"::warning file=b.go,line=20,title=FIXME::// FIXME: b\n"
 
-	got := captureOutput(t, func() {
-		PrintWorkflowCommands(todos, policy)
+	got := captureOutput(t, func(w io.Writer) {
+		PrintWorkflowCommands(w, todos, policy)
 	})
 	if got != want {
 		t.Fatalf("PrintWorkflowCommands() with policy output mismatch\ngot:  %q\nwant: %q", got, want)
@@ -52,6 +55,7 @@ func TestPrintWorkflowCommandsWithPolicy(t *testing.T) {
 }
 
 func TestPrintWorkflowCommandsSkipsIgnoredTypes(t *testing.T) {
+	t.Parallel()
 	policy := todotype.DefaultPolicy().WithSeverity("SECURITY", todotype.SeverityError).WithIgnoredTypes([]string{"NOTE", "SECURITY"})
 
 	todos := []types.TODO{
@@ -62,8 +66,8 @@ func TestPrintWorkflowCommandsSkipsIgnoredTypes(t *testing.T) {
 
 	want := "::notice file=a.go,line=5,title=TODO::// TODO: a\n"
 
-	got := captureOutput(t, func() {
-		PrintWorkflowCommands(todos, policy)
+	got := captureOutput(t, func(w io.Writer) {
+		PrintWorkflowCommands(w, todos, policy)
 	})
 	if got != want {
 		t.Fatalf("PrintWorkflowCommands() with ignored types output mismatch\ngot:  %q\nwant: %q", got, want)
@@ -71,6 +75,7 @@ func TestPrintWorkflowCommandsSkipsIgnoredTypes(t *testing.T) {
 }
 
 func TestPrintWorkflowCommandsAppliesEscaping(t *testing.T) {
+	t.Parallel()
 	todos := []types.TODO{
 		{
 			Filename: "weird:dir,name/with%pct.go",
@@ -83,8 +88,8 @@ func TestPrintWorkflowCommandsAppliesEscaping(t *testing.T) {
 	want := "::notice file=weird%3Adir%2Cname/with%25pct.go,line=42,title=fix%2Cme::" +
 		"// TODO: 100%25 rate%0D%0Arest of comment\n"
 
-	got := captureOutput(t, func() {
-		PrintWorkflowCommands(todos, todotype.DefaultPolicy())
+	got := captureOutput(t, func(w io.Writer) {
+		PrintWorkflowCommands(w, todos, todotype.DefaultPolicy())
 	})
 	if got != want {
 		t.Fatalf("PrintWorkflowCommands escaping mismatch\ngot:  %q\nwant: %q", got, want)
@@ -92,8 +97,9 @@ func TestPrintWorkflowCommandsAppliesEscaping(t *testing.T) {
 }
 
 func TestPrintWorkflowCommandsEmpty(t *testing.T) {
-	got := captureOutput(t, func() {
-		PrintWorkflowCommands(nil, todotype.DefaultPolicy())
+	t.Parallel()
+	got := captureOutput(t, func(w io.Writer) {
+		PrintWorkflowCommands(w, nil, todotype.DefaultPolicy())
 	})
 	if got != "" {
 		t.Fatalf("PrintWorkflowCommands(nil) = %q, want empty", got)
@@ -101,6 +107,7 @@ func TestPrintWorkflowCommandsEmpty(t *testing.T) {
 }
 
 func TestEscapeWorkflowMessage(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		in, want string
 	}{
@@ -121,6 +128,7 @@ func TestEscapeWorkflowMessage(t *testing.T) {
 }
 
 func TestEscapeWorkflowProperty(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		in, want string
 	}{
@@ -139,6 +147,7 @@ func TestEscapeWorkflowProperty(t *testing.T) {
 }
 
 func TestWorkflowCommandFor(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		todoType string
 		want     string

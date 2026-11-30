@@ -193,10 +193,6 @@ type runner struct {
 	chooser chooser
 }
 
-func Run(in io.Reader, out io.Writer, cwd, userConfigDir string, force bool, target Target) error {
-	return runner{chooser: newChooser()}.run(in, out, cwd, userConfigDir, force, target)
-}
-
 func (r runner) run(in io.Reader, out io.Writer, cwd, userConfigDir string, force bool, target Target) error {
 	globalPath, globalErr := config.GlobalPath(userConfigDir)
 	repoPath := ""
@@ -264,14 +260,6 @@ func EnsureNoRepoNarrowConfig(cwd, repoPath string) error {
 		return fmt.Errorf("checking %s: %w", narrowPath, err)
 	}
 	return nil
-}
-
-func ResolvePath(in io.Reader, out io.Writer, repoPath string, repoErr error, globalPath string, globalErr error, target Target) (string, error) {
-	return runner{chooser: newChooser()}.resolvePath(in, out, repoPath, repoErr, globalPath, globalErr, target)
-}
-
-func ChoosePath(in io.Reader, out io.Writer, repoPath string, repoErr error, globalPath string, globalErr error) (string, error) {
-	return newChooser().choose(in, out, repoPath, repoErr, globalPath, globalErr)
 }
 
 func ChoosePathInteractive(in io.Reader, out io.Writer, repoPath string, repoErr error, globalPath string, globalErr error) (string, error) {

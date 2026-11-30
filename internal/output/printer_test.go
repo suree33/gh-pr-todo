@@ -2,29 +2,22 @@ package output
 
 import (
 	"bytes"
+	"io"
 	"strings"
 	"testing"
 
 	"github.com/Suree33/gh-pr-todo/pkg/types"
-	"github.com/fatih/color"
 )
 
-func captureOutput(t *testing.T, fn func()) string {
+func captureOutput(t *testing.T, fn func(io.Writer)) string {
 	t.Helper()
-	prevOutput := color.Output
-	prevNoColor := color.NoColor
 	buf := &bytes.Buffer{}
-	color.Output = buf
-	color.NoColor = true
-	t.Cleanup(func() {
-		color.Output = prevOutput
-		color.NoColor = prevNoColor
-	})
-	fn()
+	fn(buf)
 	return buf.String()
 }
 
 func TestPrintTODOs(t *testing.T) {
+	t.Parallel()
 	todos := []types.TODO{
 		{Filename: "a.go", Line: 5, Comment: "// TODO: a", Type: "TODO"},
 		{Filename: "a.go", Line: 100, Comment: "// HACK: long line", Type: "HACK"},
@@ -33,19 +26,19 @@ func TestPrintTODOs(t *testing.T) {
 
 	tests := []struct {
 		name    string
-		groupBy types.GroupBy
+		groupBy Grouping
 		want    string
 	}{
 		{
 			name:    "GroupByNone",
-			groupBy: types.GroupByNone,
+			groupBy: GroupingNone,
 			want: "* a.go:5\n  // TODO: a\n\n" +
 				"* a.go:100\n  // HACK: long line\n\n" +
 				"* b.go:20\n  // FIXME: b\n\n",
 		},
 		{
 			name:    "GroupByFile",
-			groupBy: types.GroupByFile,
+			groupBy: GroupingFile,
 			want: "* a.go\n" +
 				"    5: // TODO: a\n" +
 				"  100: // HACK: long line\n" +
@@ -56,7 +49,7 @@ func TestPrintTODOs(t *testing.T) {
 		},
 		{
 			name:    "GroupByType",
-			groupBy: types.GroupByType,
+			groupBy: GroupingType,
 			want: "[FIXME]\n" +
 				"* b.go:20\n  // FIXME: b\n\n" +
 				"[HACK]\n" +
@@ -66,14 +59,14 @@ func TestPrintTODOs(t *testing.T) {
 		},
 		{
 			name:    "unknown groupBy is a no-op",
-			groupBy: types.GroupBy("bogus"),
+			groupBy: Grouping("bogus"),
 			want:    "",
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := captureOutput(t, func() { PrintTODOs(todos, tt.groupBy, false) })
+			got := captureOutput(t, func(w io.Writer) { PrintTODOs(w, todos, tt.groupBy, false) })
 			if got != tt.want {
 				t.Errorf("output mismatch\n--- want ---\n%s\n--- got ---\n%s", tt.want, got)
 			}
@@ -82,6 +75,7 @@ func TestPrintTODOs(t *testing.T) {
 }
 
 func TestPrintFileNames(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name  string
 		todos []types.TODO
@@ -113,7 +107,7 @@ func TestPrintFileNames(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := captureOutput(t, func() { PrintFileNames(tt.todos, false) })
+			got := captureOutput(t, func(w io.Writer) { PrintFileNames(w, tt.todos, false) })
 			if got != tt.want {
 				t.Errorf("expected %q, got %q", tt.want, got)
 			}
@@ -122,35 +116,36 @@ func TestPrintFileNames(t *testing.T) {
 }
 
 func TestPrintTODOsSanitizesControlCharsInFilenames(t *testing.T) {
+	t.Parallel()
 	todos := []types.TODO{
 		{Filename: "\x1b[31mfoo\nbar.go", Line: 7, Comment: "// TODO: check", Type: "TODO"},
 	}
 
 	tests := []struct {
 		name    string
-		groupBy types.GroupBy
+		groupBy Grouping
 		want    string
 	}{
 		{
 			name:    "GroupByNone",
-			groupBy: types.GroupByNone,
+			groupBy: GroupingNone,
 			want:    "* \\x1b[31mfoo\\nbar.go:7\n  // TODO: check\n\n",
 		},
 		{
 			name:    "GroupByFile",
-			groupBy: types.GroupByFile,
+			groupBy: GroupingFile,
 			want:    "* \\x1b[31mfoo\\nbar.go\n  7: // TODO: check\n\n",
 		},
 		{
 			name:    "GroupByType",
-			groupBy: types.GroupByType,
+			groupBy: GroupingType,
 			want:    "[TODO]\n* \\x1b[31mfoo\\nbar.go:7\n  // TODO: check\n\n",
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := captureOutput(t, func() { PrintTODOs(todos, tt.groupBy, false) })
+			got := captureOutput(t, func(w io.Writer) { PrintTODOs(w, todos, tt.groupBy, false) })
 			if got != tt.want {
 				t.Errorf("output mismatch\n--- want ---\n%q\n--- got ---\n%q", tt.want, got)
 			}
@@ -159,35 +154,36 @@ func TestPrintTODOsSanitizesControlCharsInFilenames(t *testing.T) {
 }
 
 func TestPrintTODOsSanitizesControlCharsInComments(t *testing.T) {
+	t.Parallel()
 	todos := []types.TODO{
 		{Filename: "x.go", Line: 1, Comment: "// TODO: \x1b[31mred\x1b[0m\t日本語", Type: "TODO"},
 	}
 
 	tests := []struct {
 		name    string
-		groupBy types.GroupBy
+		groupBy Grouping
 		want    string
 	}{
 		{
 			name:    "GroupByNone",
-			groupBy: types.GroupByNone,
+			groupBy: GroupingNone,
 			want:    "* x.go:1\n  // TODO: \\x1b[31mred\\x1b[0m\\t日本語\n\n",
 		},
 		{
 			name:    "GroupByFile",
-			groupBy: types.GroupByFile,
+			groupBy: GroupingFile,
 			want:    "* x.go\n  1: // TODO: \\x1b[31mred\\x1b[0m\\t日本語\n\n",
 		},
 		{
 			name:    "GroupByType",
-			groupBy: types.GroupByType,
+			groupBy: GroupingType,
 			want:    "[TODO]\n* x.go:1\n  // TODO: \\x1b[31mred\\x1b[0m\\t日本語\n\n",
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := captureOutput(t, func() { PrintTODOs(todos, tt.groupBy, false) })
+			got := captureOutput(t, func(w io.Writer) { PrintTODOs(w, todos, tt.groupBy, false) })
 			if got != tt.want {
 				t.Errorf("output mismatch\n--- want ---\n%q\n--- got ---\n%q", tt.want, got)
 			}
@@ -199,6 +195,7 @@ func TestPrintTODOsSanitizesControlCharsInComments(t *testing.T) {
 }
 
 func TestSanitizeTerminalTextEscapesWorkflowCommandPrefixes(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		in   string
@@ -215,6 +212,7 @@ func TestSanitizeTerminalTextEscapesWorkflowCommandPrefixes(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			if got := sanitizeTerminalText(tt.in, true); got != tt.want {
 				t.Errorf("sanitizeTerminalText(%q) = %q, want %q", tt.in, got, tt.want)
 			}
@@ -223,48 +221,38 @@ func TestSanitizeTerminalTextEscapesWorkflowCommandPrefixes(t *testing.T) {
 }
 
 func TestPrintFileNamesPreservesWorkflowCommandPrefixesOutsideActions(t *testing.T) {
+	t.Parallel()
 	todos := []types.TODO{
 		{Filename: "docs/##[draft].md", Line: 1},
 		{Filename: "::set-output name=x::yes.go", Line: 2},
 	}
 
 	want := "::set-output name=x::yes.go\ndocs/##[draft].md\n"
-	got := captureOutput(t, func() { PrintFileNames(todos, false) })
+	got := captureOutput(t, func(w io.Writer) { PrintFileNames(w, todos, false) })
 	if got != want {
 		t.Errorf("expected %q, got %q", want, got)
 	}
 }
 
 func TestPrintTODOsEscapesLegacyWorkflowCommandPrefixes(t *testing.T) {
+	t.Parallel()
 	todos := []types.TODO{
 		{Filename: "src/##[set-output].go", Line: 7, Comment: "// TODO: run ##[set-output name=x;]yes", Type: "##[SET-OUTPUT]"},
 	}
 
 	tests := []struct {
 		name    string
-		groupBy types.GroupBy
+		groupBy Grouping
 		want    string
 	}{
-		{
-			name:    "GroupByNone",
-			groupBy: types.GroupByNone,
-			want:    "* src/#%23[set-output].go:7\n  // TODO: run #%23[set-output name=x;]yes\n\n",
-		},
-		{
-			name:    "GroupByFile",
-			groupBy: types.GroupByFile,
-			want:    "* src/#%23[set-output].go\n  7: // TODO: run #%23[set-output name=x;]yes\n\n",
-		},
-		{
-			name:    "GroupByType",
-			groupBy: types.GroupByType,
-			want:    "[#%23[SET-OUTPUT]]\n* src/#%23[set-output].go:7\n  // TODO: run #%23[set-output name=x;]yes\n\n",
-		},
+		{name: "GroupByNone", groupBy: GroupingNone, want: "* src/#%23[set-output].go:7\n  // TODO: run #%23[set-output name=x;]yes\n\n"},
+		{name: "GroupByFile", groupBy: GroupingFile, want: "* src/#%23[set-output].go\n  7: // TODO: run #%23[set-output name=x;]yes\n\n"},
+		{name: "GroupByType", groupBy: GroupingType, want: "[#%23[SET-OUTPUT]]\n* src/#%23[set-output].go:7\n  // TODO: run #%23[set-output name=x;]yes\n\n"},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := captureOutput(t, func() { PrintTODOs(todos, tt.groupBy, true) })
+			got := captureOutput(t, func(w io.Writer) { PrintTODOs(w, todos, tt.groupBy, true) })
 			if got != tt.want {
 				t.Errorf("output mismatch\n--- want ---\n%q\n--- got ---\n%q", tt.want, got)
 			}
@@ -276,6 +264,7 @@ func TestPrintTODOsEscapesLegacyWorkflowCommandPrefixes(t *testing.T) {
 }
 
 func TestPrintFileNamesEscapesWorkflowCommandPrefixes(t *testing.T) {
+	t.Parallel()
 	todos := []types.TODO{
 		{Filename: "::set-output name=x::yes.go", Line: 1},
 		{Filename: "##[set-output].go", Line: 2},
@@ -283,7 +272,7 @@ func TestPrintFileNamesEscapesWorkflowCommandPrefixes(t *testing.T) {
 	}
 
 	want := "#%23[set-output].go\n:%3Aset-output name=x::yes.go\nnormal::scope.go\n"
-	got := captureOutput(t, func() { PrintFileNames(todos, true) })
+	got := captureOutput(t, func(w io.Writer) { PrintFileNames(w, todos, true) })
 	if got != want {
 		t.Errorf("expected %q, got %q", want, got)
 	}
@@ -293,6 +282,7 @@ func TestPrintFileNamesEscapesWorkflowCommandPrefixes(t *testing.T) {
 }
 
 func TestPrintCount(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name  string
 		todos []types.TODO
@@ -303,7 +293,7 @@ func TestPrintCount(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := captureOutput(t, func() { PrintCount(tt.todos) })
+			got := captureOutput(t, func(w io.Writer) { PrintCount(w, tt.todos) })
 			if got != tt.want {
 				t.Errorf("expected %q, got %q", tt.want, got)
 			}

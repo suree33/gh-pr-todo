@@ -4,11 +4,13 @@
 
 This is a GitHub CLI extension (`gh pr-todo`) that extracts TODO/FIXME/HACK/NOTE/XXX/BUG comments from PR diffs.
 
-- `main.go` — CLI entrypoint; uses `pflag` for flags, `spinner`/`color` for terminal UI.
-- `internal/github/client.go` — GitHub API client; fetches PR diffs and file contents via `go-gh/v2`.
-- `internal/output/printer.go` — Terminal output rendering (colored, grouped display).
-- `internal/parser.go` — `ParseDiff()` parses unified diff output and extracts TODO comments. Uses Tree-sitter for syntax-aware detection in supported languages, with regex fallback for others.
-- `pkg/types/` — shared types: `TODO` struct and `GroupBy` enum (implements `pflag.Value`).
+- `main.go` / `cli.go` — thin CLI entrypoint and composition root; uses `pflag` for flags and injects output/error writers.
+- `internal/scan/` — use-case orchestration across source, diff, detect, and report boundaries.
+- `internal/github/client.go` — GitHub source client; fetches PR diffs and file contents via `go-gh/v2` with injectable dependencies.
+- `internal/diff/` — unified-diff state machine producing added line ranges and contents.
+- `internal/detect/` — TODO extraction; uses Tree-sitter for syntax-aware detection in supported languages, with regex fallback for others.
+- `internal/output/printer.go` — Terminal output rendering (colored, grouped display) to an `io.Writer`.
+- `pkg/types/` — shared `TODO` type.
 
 ## Build / Lint / Test
 

@@ -9,28 +9,55 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 	"sync"
 
-	"github.com/Suree33/gh-pr-todo/internal"
 	"github.com/Suree33/gh-pr-todo/internal/config"
-	"github.com/Suree33/gh-pr-todo/pkg/types"
 	"github.com/cli/go-gh/v2"
 	"github.com/cli/go-gh/v2/pkg/api"
 )
-
-var ghExec func(args ...string) (bytes.Buffer, bytes.Buffer, error) = gh.Exec
 
 const maxConcurrentFileFetches = 8
 
 const rawContentsAccept = "application/vnd.github.raw+json"
 
-type restClient interface {
+// ExecFunc executes a gh CLI invocation.
+type ExecFunc func(args ...string) (bytes.Buffer, bytes.Buffer, error)
+
+// RESTClient is the subset of the GitHub REST client used by this package.
+type RESTClient interface {
 	Request(method, path string, body io.Reader) (*http.Response, error)
 }
 
-var newRESTClient = func(host string) (restClient, error) {
+// RESTClientFactory creates a REST client for host.
+type RESTClientFactory func(host string) (RESTClient, error)
+
+// Client fetches pull request data through injected gh and REST dependencies.
+type Client struct {
+	exec              ExecFunc
+	restClientFactory RESTClientFactory
+	restClientsMu     sync.Mutex
+	restClients       map[string]RESTClient
+}
+
+// Option configures a Client.
+type Option func(*Client)
+
+// WithExec overrides gh CLI execution.
+func WithExec(exec ExecFunc) Option {
+	return func(c *Client) {
+		c.exec = exec
+	}
+}
+
+// WithRESTClientFactory overrides REST client construction.
+func WithRESTClientFactory(factory RESTClientFactory) Option {
+	return func(c *Client) {
+		c.restClientFactory = factory
+	}
+}
+
+func defaultRESTClient(host string) (RESTClient, error) {
 	options := api.ClientOptions{
 		Headers:      map[string]string{"Accept": rawContentsAccept},
 		LogIgnoreEnv: true,
@@ -41,32 +68,31 @@ var newRESTClient = func(host string) (restClient, error) {
 	return api.NewRESTClient(options)
 }
 
-type PRFetcher interface {
-	FetchDiff(repo, pr string) (string, error)
-	FetchChangedFileContents(repo, pr, diffOutput string, todoTypes []string) (map[string][]byte, error)
+// NewClient returns a GitHub source client using the real gh CLI and REST API.
+func NewClient(options ...Option) *Client {
+	client := &Client{
+		exec:              gh.Exec,
+		restClientFactory: defaultRESTClient,
+		restClients:       make(map[string]RESTClient),
+	}
+	for _, option := range options {
+		option(client)
+	}
+	return client
 }
 
-type Client struct {
-	restClientsMu sync.Mutex
-	restClients   map[string]restClient
-}
-
-func NewClient() *Client {
-	return &Client{restClients: make(map[string]restClient)}
-}
-
-func (c *Client) restClientForHost(host string) (restClient, error) {
+func (c *Client) restClientForHost(host string) (RESTClient, error) {
 	c.restClientsMu.Lock()
 	defer c.restClientsMu.Unlock()
 
 	if c.restClients == nil {
-		c.restClients = make(map[string]restClient)
+		c.restClients = make(map[string]RESTClient)
 	}
 	if client, ok := c.restClients[host]; ok {
 		return client, nil
 	}
 
-	client, err := newRESTClient(host)
+	client, err := c.restClientFactory(host)
 	if err != nil {
 		return nil, err
 	}
@@ -89,20 +115,17 @@ type prMeta struct {
 	} `json:"headRepositoryOwner"`
 }
 
-// Remote config fetch methods
-
 // FetchRemoteConfigRefs returns repository and PR refs for remote config loading.
 func (c *Client) FetchRemoteConfigRefs(repo, pr string) (config.RemoteConfigRefs, error) {
 	refs := config.RemoteConfigRefs{}
 	host, _ := splitHostRepo(repo)
 
-	// Get repo default branch info
 	args := []string{"repo", "view"}
 	if repo != "" {
 		args = append(args, repo)
 	}
 	args = append(args, "--json", "defaultBranchRef,nameWithOwner")
-	out, _, err := ghExec(args...)
+	out, _, err := c.exec(args...)
 	if err != nil {
 		return refs, err
 	}
@@ -119,9 +142,8 @@ func (c *Client) FetchRemoteConfigRefs(repo, pr string) (config.RemoteConfigRefs
 	refs.DefaultBranchRef = repoView.DefaultBranchRef.Name
 	refs.DefaultRepo = withHost(host, repoView.NameWithOwner)
 
-	// Get PR info if specified
 	if pr != "" {
-		prView, err := fetchPRMeta(repo, pr, true)
+		prView, err := c.fetchPRMeta(repo, pr, true)
 		if err != nil {
 			return refs, err
 		}
@@ -135,11 +157,11 @@ func (c *Client) FetchRemoteConfigRefs(repo, pr string) (config.RemoteConfigRefs
 	return refs, nil
 }
 
-func (c *Client) fetchRawFileContent(client restClient, repo, path, ref string) (data []byte, err error) {
+func (c *Client) fetchRawFileContent(client RESTClient, repo, path, ref string) (data []byte, err error) {
 	_, repoPath := splitHostRepo(repo)
 	segments := strings.Split(path, "/")
-	for i, s := range segments {
-		segments[i] = url.PathEscape(s)
+	for i, segment := range segments {
+		segments[i] = url.PathEscape(segment)
 	}
 	apiPath := fmt.Sprintf("repos/%s/contents/%s?ref=%s", repoPath, strings.Join(segments, "/"), url.QueryEscape(ref))
 	response, err := client.Request(http.MethodGet, apiPath, nil)
@@ -210,7 +232,7 @@ func (m prMeta) headRepositoryNameWithOwner() string {
 	return owner + "/" + m.HeadRepository.Name
 }
 
-func fetchPRMeta(repo, pr string, includeBaseRef bool) (prMeta, error) {
+func (c *Client) fetchPRMeta(repo, pr string, includeBaseRef bool) (prMeta, error) {
 	fields := "headRefOid,headRepository,headRepositoryOwner"
 	if includeBaseRef {
 		fields = "baseRefName," + fields
@@ -223,7 +245,7 @@ func fetchPRMeta(repo, pr string, includeBaseRef bool) (prMeta, error) {
 		args = append(args, pr)
 	}
 	var meta prMeta
-	out, _, err := ghExec(args...)
+	out, _, err := c.exec(args...)
 	if err != nil {
 		return meta, err
 	}
@@ -231,7 +253,9 @@ func fetchPRMeta(repo, pr string, includeBaseRef bool) (prMeta, error) {
 	return meta, err
 }
 
-func (c *Client) FetchDiff(repo, pr string) (string, error) {
+// FetchDiff fetches a pull request diff. A non-empty second return value is
+// stderr produced by gh despite a successful fetch; callers decide how to report it.
+func (c *Client) FetchDiff(repo, pr string) (string, string, error) {
 	args := []string{"pr", "diff"}
 	if repo != "" {
 		args = append(args, "-R", repo)
@@ -239,27 +263,26 @@ func (c *Client) FetchDiff(repo, pr string) (string, error) {
 	if pr != "" {
 		args = append(args, pr)
 	}
-	stdOut, stdErr, err := ghExec(args...)
+	stdOut, stdErr, err := c.exec(args...)
 	if err != nil {
 		if msg := strings.TrimSpace(stdErr.String()); msg != "" {
-			return "", fmt.Errorf("%s", msg)
+			return "", "", fmt.Errorf("%s", msg)
 		}
-		return "", err
+		return "", "", err
 	}
-	if stdErr.Len() > 0 {
-		fmt.Fprintf(os.Stderr, "Warning: %s\n", stdErr.String())
-	}
-	return stdOut.String(), nil
+	return stdOut.String(), stdErr.String(), nil
 }
 
-func (c *Client) FetchChangedFileContents(repo, pr, diffOutput string, todoTypes []string) (map[string][]byte, error) {
-	paths := internal.ExtractPathsRequiringContents(diffOutput, todoTypes)
+// FetchFilesAtPRHead fetches the contents of paths at the PR head revision.
+// It returns partial contents together with an error when some fetches fail.
+func (c *Client) FetchFilesAtPRHead(repo, pr string, paths []string) (map[string][]byte, error) {
+	files := make(map[string][]byte, len(paths))
 	if len(paths) == 0 {
-		return make(map[string][]byte), nil
+		return files, nil
 	}
 
 	host, _ := splitHostRepo(repo)
-	meta, err := fetchPRMeta(repo, pr, false)
+	meta, err := c.fetchPRMeta(repo, pr, false)
 	if err != nil {
 		return nil, err
 	}
@@ -268,11 +291,6 @@ func (c *Client) FetchChangedFileContents(repo, pr, diffOutput string, todoTypes
 	sha := meta.HeadRefOid
 	if nwo == "" || sha == "" {
 		return nil, fmt.Errorf("could not determine PR head")
-	}
-
-	files := make(map[string][]byte, len(paths))
-	if len(paths) == 0 {
-		return files, nil
 	}
 
 	client, err := c.restClientForHost(host)
@@ -316,23 +334,4 @@ func (c *Client) FetchChangedFileContents(repo, pr, diffOutput string, todoTypes
 	}
 
 	return files, nil
-}
-
-// CollectTODOs fetches and parses TODOs from a PR diff using the given
-// fetcher and the specified TODO marker types.
-func CollectTODOs(fetcher PRFetcher, repo, pr string, todoTypes []string) ([]types.TODO, error) {
-	diffOutput, err := fetcher.FetchDiff(repo, pr)
-	if err != nil {
-		return nil, err
-	}
-
-	files, err := fetcher.FetchChangedFileContents(repo, pr, diffOutput, todoTypes)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "Warning: could not fetch changed file contents; falling back to diff-only parsing where needed: %v\n", err)
-	}
-	if files == nil {
-		files = make(map[string][]byte)
-	}
-
-	return internal.ParseDiffWithContentsAndTypes(diffOutput, files, todoTypes), nil
 }

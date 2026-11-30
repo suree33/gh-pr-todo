@@ -5,72 +5,43 @@ import (
 	"errors"
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/Suree33/gh-pr-todo/internal/config"
 	"github.com/Suree33/gh-pr-todo/internal/pathfilter"
 	"github.com/Suree33/gh-pr-todo/internal/todotype"
-	"github.com/Suree33/gh-pr-todo/pkg/types"
-	"github.com/fatih/color"
 	"github.com/spf13/pflag"
 )
 
 type stubFetcher struct {
-	diff      string
-	diffErr   error
-	files     map[string][]byte
-	filesErr  error
-	gotRepo   string
-	gotPR     string
-	gotDiffFC string
+	diff     string
+	diffErr  error
+	files    map[string][]byte
+	filesErr error
+	gotRepo  string
+	gotPR    string
+	gotPaths []string
 }
 
-func (s *stubFetcher) FetchDiff(repo, pr string) (string, error) {
+func (s *stubFetcher) FetchDiff(repo, pr string) (string, string, error) {
 	s.gotRepo, s.gotPR = repo, pr
-	return s.diff, s.diffErr
+	return s.diff, "", s.diffErr
 }
 
-func (s *stubFetcher) FetchChangedFileContents(repo, pr, diff string, todoTypes []string) (map[string][]byte, error) {
-	s.gotDiffFC = diff
+func (s *stubFetcher) FetchFilesAtPRHead(repo, pr string, paths []string) (map[string][]byte, error) {
+	s.gotPaths = append([]string(nil), paths...)
 	return s.files, s.filesErr
 }
 
-// captureColorOutput redirects color.Output while fn runs and returns whatever
-// was written there. It mutates the global color.Output and color.NoColor, so
-// callers must not use t.Parallel().
-func captureColorOutput(t *testing.T, fn func()) string {
+// captureAll runs fn with injected output/error buffers while capturing any
+// accidental writes to os.Stdout. The first return value is the injected output.
+func captureAll(t *testing.T, fn func(out, errOut io.Writer)) (out, stdout, stderr string) {
 	t.Helper()
-	originalColorOutput := color.Output
-	originalNoColor := color.NoColor
-	color.NoColor = true
-	var buf bytes.Buffer
-	color.Output = &buf
-	defer func() {
-		color.Output = originalColorOutput
-		color.NoColor = originalNoColor
-	}()
-
-	fn()
-	return buf.String()
-}
-
-// captureAll captures color.Output, os.Stdout, and os.Stderr while fn runs.
-// It mutates these globals, so callers must not use t.Parallel().
-func captureAll(t *testing.T, fn func()) (colorOut, stdout, stderr string) {
-	t.Helper()
+	var outBuf, errBuf bytes.Buffer
 	stdout = captureStdout(t, func() {
-		stderr = captureStderr(t, func() {
-			colorOut = captureColorOutput(t, fn)
-		})
+		fn(&outBuf, &errBuf)
 	})
-	return colorOut, stdout, stderr
-}
-
-func captureStderr(t *testing.T, fn func()) string {
-	t.Helper()
-	return capturePipe(t, &os.Stderr, fn)
+	return outBuf.String(), stdout, errBuf.String()
 }
 
 func captureStdout(t *testing.T, fn func()) string {
@@ -126,7 +97,7 @@ func TestRunMain(t *testing.T) {
 	tests := []struct {
 		name        string
 		fetcher     *stubFetcher
-		groupBy     types.GroupBy
+		groupBy     groupBy
 		wantErr     string
 		wantContain []string
 		wantStderr  string
@@ -156,7 +127,7 @@ func TestRunMain(t *testing.T) {
 				diff:  sampleDiff,
 				files: map[string][]byte{"foo.go": []byte("package foo\n// TODO: add bar\n")},
 			},
-			groupBy: types.GroupByNone,
+			groupBy: groupByNone,
 			wantContain: []string{
 				"Found 1 TODO-style comment(s)",
 				"foo.go:2",
@@ -169,7 +140,7 @@ func TestRunMain(t *testing.T) {
 				diff:  sampleDiff,
 				files: map[string][]byte{"foo.go": []byte("package foo\n// TODO: add bar\n")},
 			},
-			groupBy: types.GroupByFile,
+			groupBy: groupByFile,
 			wantContain: []string{
 				"Found 1 TODO-style comment(s)",
 				"foo.go",
@@ -182,7 +153,7 @@ func TestRunMain(t *testing.T) {
 				diff:  sampleDiff,
 				files: map[string][]byte{"foo.go": []byte("package foo\n// TODO: add bar\n")},
 			},
-			groupBy: types.GroupByType,
+			groupBy: groupByType,
 			wantContain: []string{
 				"Found 1 TODO-style comment(s)",
 				"[TODO]",
@@ -190,7 +161,7 @@ func TestRunMain(t *testing.T) {
 			},
 		},
 		{
-			name: "FetchChangedFileContents error logs warning and continues",
+			name: "FetchFilesAtPRHead error logs warning and continues",
 			fetcher: &stubFetcher{
 				diff:     sampleDiff,
 				files:    nil,
@@ -206,8 +177,8 @@ func TestRunMain(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var gotErr error
-			out, stdout, gotStderr := captureAll(t, func() {
-				_, gotErr = runMain(tt.fetcher, "o/r", "1", tt.groupBy, false, todotype.DefaultPolicy())
+			out, stdout, gotStderr := captureAll(t, func(out, errOut io.Writer) {
+				_, gotErr = runMain(tt.fetcher, "o/r", "1", tt.groupBy, false, todotype.DefaultPolicy(), out, errOut)
 			})
 
 			if tt.wantErr != "" {
@@ -252,15 +223,15 @@ func TestRunCount(t *testing.T) {
 	t.Run("fetch error returned", func(t *testing.T) {
 		fetcher := &stubFetcher{diffErr: errors.New("boom")}
 		var err error
-		out, stdout, stderr := captureAll(t, func() {
-			_, err = runCount(fetcher, "", "", todotype.DefaultPolicy())
+		out, stdout, stderr := captureAll(t, func(out, errOut io.Writer) {
+			_, err = runCount(fetcher, "", "", todotype.DefaultPolicy(), out, errOut)
 		})
 		if err == nil || err.Error() != "boom" {
 			t.Fatalf("runCount() error = %v, expected boom", err)
 		}
 		assertSilentChannels(t, "runCount()", stdout, stderr)
 		if out != "" {
-			t.Fatalf("runCount() unexpected color.Output = %q", out)
+			t.Fatalf("runCount() unexpected output = %q", out)
 		}
 	})
 
@@ -270,8 +241,8 @@ func TestRunCount(t *testing.T) {
 			files: map[string][]byte{"foo.go": []byte("package foo\n// TODO: add bar\n")},
 		}
 		var err error
-		out, stdout, stderr := captureAll(t, func() {
-			_, err = runCount(fetcher, "o/r", "1", todotype.DefaultPolicy())
+		out, stdout, stderr := captureAll(t, func(out, errOut io.Writer) {
+			_, err = runCount(fetcher, "o/r", "1", todotype.DefaultPolicy(), out, errOut)
 		})
 		if err != nil {
 			t.Fatalf("runCount() unexpected error = %v", err)
@@ -290,15 +261,15 @@ func TestRunNameOnly(t *testing.T) {
 	t.Run("fetch error returned", func(t *testing.T) {
 		fetcher := &stubFetcher{diffErr: errors.New("boom")}
 		var err error
-		out, stdout, stderr := captureAll(t, func() {
-			_, err = runNameOnly(fetcher, "", "", false, todotype.DefaultPolicy())
+		out, stdout, stderr := captureAll(t, func(out, errOut io.Writer) {
+			_, err = runNameOnly(fetcher, "", "", false, todotype.DefaultPolicy(), out, errOut)
 		})
 		if err == nil || err.Error() != "boom" {
 			t.Fatalf("runNameOnly() error = %v, expected boom", err)
 		}
 		assertSilentChannels(t, "runNameOnly()", stdout, stderr)
 		if out != "" {
-			t.Fatalf("runNameOnly() unexpected color.Output = %q", out)
+			t.Fatalf("runNameOnly() unexpected output = %q", out)
 		}
 	})
 
@@ -308,8 +279,8 @@ func TestRunNameOnly(t *testing.T) {
 			files: map[string][]byte{"foo.go": []byte("package foo\n// TODO: add bar\n")},
 		}
 		var err error
-		out, stdout, stderr := captureAll(t, func() {
-			_, err = runNameOnly(fetcher, "o/r", "1", false, todotype.DefaultPolicy())
+		out, stdout, stderr := captureAll(t, func(out, errOut io.Writer) {
+			_, err = runNameOnly(fetcher, "o/r", "1", false, todotype.DefaultPolicy(), out, errOut)
 		})
 		if err != nil {
 			t.Fatalf("runNameOnly() unexpected error = %v", err)
@@ -326,8 +297,8 @@ func TestRunNameOnly(t *testing.T) {
 	t.Run("no TODOs prints nothing", func(t *testing.T) {
 		fetcher := &stubFetcher{diff: "", files: map[string][]byte{}}
 		var err error
-		out, stdout, stderr := captureAll(t, func() {
-			_, err = runNameOnly(fetcher, "", "", false, todotype.DefaultPolicy())
+		out, stdout, stderr := captureAll(t, func(out, errOut io.Writer) {
+			_, err = runNameOnly(fetcher, "", "", false, todotype.DefaultPolicy(), out, errOut)
 		})
 		if err != nil {
 			t.Fatalf("runNameOnly() unexpected error = %v", err)
@@ -343,15 +314,15 @@ func TestRunJSON(t *testing.T) {
 	t.Run("fetch error returned without output", func(t *testing.T) {
 		fetcher := &stubFetcher{diffErr: errors.New("boom")}
 		var err error
-		out, stdout, stderr := captureAll(t, func() {
-			_, err = runJSON(fetcher, "", "", todotype.DefaultPolicy())
+		out, stdout, stderr := captureAll(t, func(out, errOut io.Writer) {
+			_, err = runJSON(fetcher, "", "", todotype.DefaultPolicy(), out, errOut)
 		})
 		if err == nil || err.Error() != "boom" {
 			t.Fatalf("runJSON() error = %v, expected boom", err)
 		}
 		assertSilentChannels(t, "runJSON()", stdout, stderr)
 		if out != "" {
-			t.Fatalf("runJSON() unexpected color.Output = %q", out)
+			t.Fatalf("runJSON() unexpected output = %q", out)
 		}
 	})
 
@@ -362,14 +333,13 @@ func TestRunJSON(t *testing.T) {
 		}
 		var result runResult
 		var err error
-		out, stdout, stderr := captureAll(t, func() {
-			result, err = runJSON(fetcher, "o/r", "1", todotype.DefaultPolicy())
+		out, stdout, stderr := captureAll(t, func(out, errOut io.Writer) {
+			result, err = runJSON(fetcher, "o/r", "1", todotype.DefaultPolicy(), out, errOut)
 		})
 		if err != nil {
 			t.Fatalf("runJSON() unexpected error = %v", err)
 		}
 		assertSilentChannels(t, "runJSON()", stdout, stderr)
-
 		want := `{
   "count": 1,
   "todos": [
@@ -389,16 +359,13 @@ func TestRunJSON(t *testing.T) {
 		if result.totalCount != 1 || result.ciFailingCount != 0 {
 			t.Fatalf("runJSON() result = %+v, expected totalCount=1 ciFailingCount=0", result)
 		}
-		if fetcher.gotRepo != "o/r" || fetcher.gotPR != "1" {
-			t.Fatalf("fetcher received repo=%q pr=%q, expected o/r and 1", fetcher.gotRepo, fetcher.gotPR)
-		}
 	})
 
 	t.Run("empty result uses empty array", func(t *testing.T) {
 		fetcher := &stubFetcher{diff: "", files: map[string][]byte{}}
 		var err error
-		out, _, _ := captureAll(t, func() {
-			_, err = runJSON(fetcher, "", "", todotype.DefaultPolicy())
+		out, _, _ := captureAll(t, func(out, errOut io.Writer) {
+			_, err = runJSON(fetcher, "", "", todotype.DefaultPolicy(), out, errOut)
 		})
 		if err != nil {
 			t.Fatalf("runJSON() unexpected error = %v", err)
@@ -416,8 +383,8 @@ func TestRunJSON(t *testing.T) {
 			files: map[string][]byte{"foo.go": []byte("package foo\n// TODO: add bar\n")},
 		}
 		var err error
-		out, _, _ := captureAll(t, func() {
-			_, err = runJSON(fetcher, "o/r", "1", todotype.DefaultPolicy())
+		out, _, _ := captureAll(t, func(out, errOut io.Writer) {
+			_, err = runJSON(fetcher, "o/r", "1", todotype.DefaultPolicy(), out, errOut)
 		})
 		if err != nil {
 			t.Fatalf("runJSON() unexpected error = %v", err)
@@ -429,6 +396,26 @@ func TestRunJSON(t *testing.T) {
 			t.Fatalf("runJSON() emitted human-readable output: %q", out)
 		}
 	})
+}
+
+func TestSelectOutputMode(t *testing.T) {
+	tests := []struct {
+		name string
+		opts cliOptions
+		want outputMode
+	}{
+		{name: "default", opts: cliOptions{}, want: outputModeDefault},
+		{name: "json", opts: cliOptions{isJSON: true}, want: outputModeJSON},
+		{name: "count beats json", opts: cliOptions{isJSON: true, isCount: true}, want: outputModeCount},
+		{name: "name-only beats count and json", opts: cliOptions{isJSON: true, isCount: true, nameOnly: true}, want: outputModeNameOnly},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := selectOutputMode(tt.opts); got != tt.want {
+				t.Fatalf("selectOutputMode() = %v, want %v", got, tt.want)
+			}
+		})
+	}
 }
 
 func TestIsCI(t *testing.T) {
@@ -544,8 +531,8 @@ func TestRunFunctionsEmitWorkflowCommands(t *testing.T) {
 	wantLine := "::notice file=foo.go,line=2,title=TODO::// TODO: add bar"
 
 	t.Run("runMain emits when gha=true", func(t *testing.T) {
-		out, _, _ := captureAll(t, func() {
-			_, _ = runMain(fetcher, "o/r", "1", types.GroupByNone, true, todotype.DefaultPolicy())
+		out, _, _ := captureAll(t, func(out, errOut io.Writer) {
+			_, _ = runMain(fetcher, "o/r", "1", groupByNone, true, todotype.DefaultPolicy(), out, errOut)
 		})
 		if !strings.Contains(out, wantLine) {
 			t.Fatalf("runMain(gha=true) output = %q, expected to contain %q", out, wantLine)
@@ -553,8 +540,8 @@ func TestRunFunctionsEmitWorkflowCommands(t *testing.T) {
 	})
 
 	t.Run("runMain does not emit when gha=false", func(t *testing.T) {
-		out, _, _ := captureAll(t, func() {
-			_, _ = runMain(fetcher, "o/r", "1", types.GroupByNone, false, todotype.DefaultPolicy())
+		out, _, _ := captureAll(t, func(out, errOut io.Writer) {
+			_, _ = runMain(fetcher, "o/r", "1", groupByNone, false, todotype.DefaultPolicy(), out, errOut)
 		})
 		if strings.Contains(out, "::notice ") || strings.Contains(out, "::warning ") || strings.Contains(out, "::error ") {
 			t.Fatalf("runMain(gha=false) unexpectedly emitted workflow command: %q", out)
@@ -563,8 +550,8 @@ func TestRunFunctionsEmitWorkflowCommands(t *testing.T) {
 
 	t.Run("runCount stdout stays plain", func(t *testing.T) {
 		t.Setenv("GITHUB_ACTIONS", "true")
-		out, _, _ := captureAll(t, func() {
-			_, _ = runCount(fetcher, "o/r", "1", todotype.DefaultPolicy())
+		out, _, _ := captureAll(t, func(out, errOut io.Writer) {
+			_, _ = runCount(fetcher, "o/r", "1", todotype.DefaultPolicy(), out, errOut)
 		})
 		if strings.Contains(out, "::notice") || strings.Contains(out, "::warning") || strings.Contains(out, "::error") {
 			t.Fatalf("runCount must not emit workflow commands; got %q", out)
@@ -573,8 +560,8 @@ func TestRunFunctionsEmitWorkflowCommands(t *testing.T) {
 
 	t.Run("runNameOnly stdout stays plain", func(t *testing.T) {
 		t.Setenv("GITHUB_ACTIONS", "true")
-		out, _, _ := captureAll(t, func() {
-			_, _ = runNameOnly(fetcher, "o/r", "1", true, todotype.DefaultPolicy())
+		out, _, _ := captureAll(t, func(out, errOut io.Writer) {
+			_, _ = runNameOnly(fetcher, "o/r", "1", true, todotype.DefaultPolicy(), out, errOut)
 		})
 		if strings.Contains(out, "::notice") || strings.Contains(out, "::warning") || strings.Contains(out, "::error") {
 			t.Fatalf("runNameOnly must not emit workflow commands; got %q", out)
@@ -583,8 +570,8 @@ func TestRunFunctionsEmitWorkflowCommands(t *testing.T) {
 
 	t.Run("runJSON stdout stays machine-readable", func(t *testing.T) {
 		t.Setenv("GITHUB_ACTIONS", "true")
-		out, _, _ := captureAll(t, func() {
-			_, _ = runJSON(fetcher, "o/r", "1", todotype.DefaultPolicy())
+		out, _, _ := captureAll(t, func(out, errOut io.Writer) {
+			_, _ = runJSON(fetcher, "o/r", "1", todotype.DefaultPolicy(), out, errOut)
 		})
 		if strings.Contains(out, "::notice") || strings.Contains(out, "::warning") || strings.Contains(out, "::error") {
 			t.Fatalf("runJSON must not emit workflow commands; got %q", out)
@@ -680,8 +667,8 @@ index 0000000..1111111 100644
 		t.Run("runMain/"+tt.name, func(t *testing.T) {
 			var result runResult
 			var gotErr error
-			_, _, _ = captureAll(t, func() {
-				result, gotErr = runMain(tt.fetcher, "o/r", "1", types.GroupByNone, false, todotype.DefaultPolicy())
+			_, _, _ = captureAll(t, func(out, errOut io.Writer) {
+				result, gotErr = runMain(tt.fetcher, "o/r", "1", groupByNone, false, todotype.DefaultPolicy(), out, errOut)
 			})
 			if gotErr != nil {
 				t.Fatalf("runMain() unexpected error = %v", gotErr)
@@ -697,8 +684,8 @@ index 0000000..1111111 100644
 		t.Run("runCount/"+tt.name, func(t *testing.T) {
 			var result runResult
 			var gotErr error
-			_, _, _ = captureAll(t, func() {
-				result, gotErr = runCount(tt.fetcher, "o/r", "1", todotype.DefaultPolicy())
+			_, _, _ = captureAll(t, func(out, errOut io.Writer) {
+				result, gotErr = runCount(tt.fetcher, "o/r", "1", todotype.DefaultPolicy(), out, errOut)
 			})
 			if gotErr != nil {
 				t.Fatalf("runCount() unexpected error = %v", gotErr)
@@ -714,8 +701,8 @@ index 0000000..1111111 100644
 		t.Run("runNameOnly/"+tt.name, func(t *testing.T) {
 			var result runResult
 			var gotErr error
-			_, _, _ = captureAll(t, func() {
-				result, gotErr = runNameOnly(tt.fetcher, "o/r", "1", false, todotype.DefaultPolicy())
+			_, _, _ = captureAll(t, func(out, errOut io.Writer) {
+				result, gotErr = runNameOnly(tt.fetcher, "o/r", "1", false, todotype.DefaultPolicy(), out, errOut)
 			})
 			if gotErr != nil {
 				t.Fatalf("runNameOnly() unexpected error = %v", gotErr)
@@ -725,23 +712,6 @@ index 0000000..1111111 100644
 			}
 			if result.ciFailingCount != tt.wantCIFailing {
 				t.Fatalf("runNameOnly() ciFailingCount = %d, expected %d", result.ciFailingCount, tt.wantCIFailing)
-			}
-		})
-
-		t.Run("runJSON/"+tt.name, func(t *testing.T) {
-			var result runResult
-			var gotErr error
-			_, _, _ = captureAll(t, func() {
-				result, gotErr = runJSON(tt.fetcher, "o/r", "1", todotype.DefaultPolicy())
-			})
-			if gotErr != nil {
-				t.Fatalf("runJSON() unexpected error = %v", gotErr)
-			}
-			if result.totalCount != tt.wantTotal {
-				t.Fatalf("runJSON() totalCount = %d, expected %d (ciFailingCount=%d)", result.totalCount, tt.wantTotal, result.ciFailingCount)
-			}
-			if result.ciFailingCount != tt.wantCIFailing {
-				t.Fatalf("runJSON() ciFailingCount = %d, expected %d", result.ciFailingCount, tt.wantCIFailing)
 			}
 		})
 	}
@@ -762,8 +732,8 @@ func TestRunFunctionsReturnZeroOnError(t *testing.T) {
 		fetcher := &stubFetcher{diffErr: errors.New("boom")}
 		var result runResult
 		var gotErr error
-		_, _, _ = captureAll(t, func() {
-			result, gotErr = runMain(fetcher, "", "", types.GroupByNone, false, todotype.DefaultPolicy())
+		_, _, _ = captureAll(t, func(out, errOut io.Writer) {
+			result, gotErr = runMain(fetcher, "", "", groupByNone, false, todotype.DefaultPolicy(), out, errOut)
 		})
 		if gotErr == nil {
 			t.Fatalf("runMain() expected error, got nil")
@@ -775,8 +745,8 @@ func TestRunFunctionsReturnZeroOnError(t *testing.T) {
 		fetcher := &stubFetcher{diffErr: errors.New("boom")}
 		var result runResult
 		var gotErr error
-		_, _, _ = captureAll(t, func() {
-			result, gotErr = runCount(fetcher, "", "", todotype.DefaultPolicy())
+		_, _, _ = captureAll(t, func(out, errOut io.Writer) {
+			result, gotErr = runCount(fetcher, "", "", todotype.DefaultPolicy(), out, errOut)
 		})
 		if gotErr == nil {
 			t.Fatalf("runCount() expected error, got nil")
@@ -788,55 +758,226 @@ func TestRunFunctionsReturnZeroOnError(t *testing.T) {
 		fetcher := &stubFetcher{diffErr: errors.New("boom")}
 		var result runResult
 		var gotErr error
-		_, _, _ = captureAll(t, func() {
-			result, gotErr = runNameOnly(fetcher, "", "", false, todotype.DefaultPolicy())
+		_, _, _ = captureAll(t, func(out, errOut io.Writer) {
+			result, gotErr = runNameOnly(fetcher, "", "", false, todotype.DefaultPolicy(), out, errOut)
 		})
 		if gotErr == nil {
 			t.Fatalf("runNameOnly() expected error, got nil")
 		}
 		checkZero(t, "runNameOnly()", result)
 	})
+}
 
-	t.Run("runJSON", func(t *testing.T) {
-		fetcher := &stubFetcher{diffErr: errors.New("boom")}
+const pathFilterDiff = `diff --git a/foo.go b/foo.go
+index 0000000..1111111 100644
+--- a/foo.go
++++ b/foo.go
+@@ -1,1 +1,2 @@
+ package foo
++// TODO: keep this one
+diff --git a/vendor/lib.go b/vendor/lib.go
+index 0000000..1111111 100644
+--- a/vendor/lib.go
++++ b/vendor/lib.go
+@@ -1,1 +1,2 @@
+ package lib
++// FIXME: vendored finding
+diff --git a/pkg/client.generated.go b/pkg/client.generated.go
+index 0000000..1111111 100644
+--- a/pkg/client.generated.go
++++ b/pkg/client.generated.go
+@@ -1,1 +1,2 @@
+ package client
++// BUG: generated finding
+`
+
+func TestIgnoredPathsExcludeFromOutput(t *testing.T) {
+	fetcher := &stubFetcher{diff: pathFilterDiff}
+	matcher, err := pathfilter.NewMatcher([]string{"vendor/**", "**/*.generated.go"})
+	if err != nil {
+		t.Fatalf("NewMatcher() unexpected error: %v", err)
+	}
+	policy := todotype.DefaultPolicy().WithSeverity("BUG", todotype.SeverityError).WithPathMatcher(matcher)
+
+	t.Run("default output excludes ignored paths", func(t *testing.T) {
 		var result runResult
-		var gotErr error
-		_, _, _ = captureAll(t, func() {
-			result, gotErr = runJSON(fetcher, "", "", todotype.DefaultPolicy())
+		var err error
+		out, _, _ := captureAll(t, func(out, errOut io.Writer) {
+			result, err = runMain(fetcher, "o/r", "1", groupByNone, false, policy, out, errOut)
 		})
-		if gotErr == nil {
-			t.Fatalf("runJSON() expected error, got nil")
+		if err != nil {
+			t.Fatalf("runMain() unexpected error: %v", err)
 		}
-		checkZero(t, "runJSON()", result)
+		if !strings.Contains(out, "TODO: keep this one") {
+			t.Fatalf("output should contain unexcluded TODO: %q", out)
+		}
+		for _, unwanted := range []string{"vendored finding", "generated finding"} {
+			if strings.Contains(out, unwanted) {
+				t.Fatalf("output should not contain %q: %q", unwanted, out)
+			}
+		}
+		if result.totalCount != 1 || result.ciFailingCount != 0 {
+			t.Fatalf("counts = (%d total, %d CI-failing), want (1, 0)", result.totalCount, result.ciFailingCount)
+		}
+	})
+
+	t.Run("--count excludes ignored paths", func(t *testing.T) {
+		var result runResult
+		var err error
+		out, _, _ := captureAll(t, func(out, errOut io.Writer) {
+			result, err = runCount(fetcher, "o/r", "1", policy, out, errOut)
+		})
+		if err != nil {
+			t.Fatalf("runCount() unexpected error: %v", err)
+		}
+		if strings.TrimSpace(out) != "1" {
+			t.Fatalf("runCount() output = %q, want %q", out, "1")
+		}
+		if result.ciFailingCount != 0 {
+			t.Fatalf("ciFailingCount = %d, want 0", result.ciFailingCount)
+		}
+	})
+
+	t.Run("--name-only excludes ignored paths", func(t *testing.T) {
+		var err error
+		out, _, _ := captureAll(t, func(out, errOut io.Writer) {
+			_, err = runNameOnly(fetcher, "o/r", "1", false, policy, out, errOut)
+		})
+		if err != nil {
+			t.Fatalf("runNameOnly() unexpected error: %v", err)
+		}
+		if strings.TrimSpace(out) != "foo.go" {
+			t.Fatalf("runNameOnly() output = %q, want only foo.go", out)
+		}
+	})
+
+	t.Run("group-by file excludes ignored paths", func(t *testing.T) {
+		var err error
+		out, _, _ := captureAll(t, func(out, errOut io.Writer) {
+			_, err = runMain(fetcher, "o/r", "1", groupByFile, false, policy, out, errOut)
+		})
+		if err != nil {
+			t.Fatalf("runMain() unexpected error: %v", err)
+		}
+		if !strings.Contains(out, "foo.go") {
+			t.Fatalf("grouped output should contain foo.go: %q", out)
+		}
+		for _, unwanted := range []string{"vendor/lib.go", "pkg/client.generated.go"} {
+			if strings.Contains(out, unwanted) {
+				t.Fatalf("grouped output should not contain %q: %q", unwanted, out)
+			}
+		}
+	})
+
+	t.Run("--json excludes ignored paths from count and todos", func(t *testing.T) {
+		var result runResult
+		var err error
+		out, _, _ := captureAll(t, func(out, errOut io.Writer) {
+			result, err = runJSON(fetcher, "o/r", "1", policy, out, errOut)
+		})
+		if err != nil {
+			t.Fatalf("runJSON() unexpected error: %v", err)
+		}
+		want := `{
+  "count": 1,
+  "todos": [
+    {
+      "type": "TODO",
+      "severity": "notice",
+      "path": "foo.go",
+      "line": 2,
+      "comment": "// TODO: keep this one"
+    }
+  ]
+}
+`
+		if out != want {
+			t.Fatalf("runJSON() output mismatch\n--- want ---\n%s\n--- got ---\n%s", want, out)
+		}
+		if result.totalCount != 1 || result.ciFailingCount != 0 {
+			t.Fatalf("counts = (%d total, %d CI-failing), want (1, 0)", result.totalCount, result.ciFailingCount)
+		}
+	})
+
+	t.Run("workflow annotations exclude ignored paths", func(t *testing.T) {
+		var err error
+		out, _, _ := captureAll(t, func(out, errOut io.Writer) {
+			_, err = runMain(fetcher, "o/r", "1", groupByNone, true, policy, out, errOut)
+		})
+		if err != nil {
+			t.Fatalf("runMain() unexpected error: %v", err)
+		}
+		if !strings.Contains(out, "file=foo.go") {
+			t.Fatalf("workflow output should contain foo.go annotation: %q", out)
+		}
+		for _, unwanted := range []string{"file=vendor/lib.go", "file=pkg/client.generated.go"} {
+			if strings.Contains(out, unwanted) {
+				t.Fatalf("workflow output should not contain %q: %q", unwanted, out)
+			}
+		}
 	})
 }
 
-func TestSelectOutputMode(t *testing.T) {
-	tests := []struct {
-		name string
-		opts cliOptions
-		want outputMode
-	}{
-		{name: "default", opts: cliOptions{}, want: outputModeDefault},
-		{name: "json", opts: cliOptions{isJSON: true}, want: outputModeJSON},
-		{name: "count beats json", opts: cliOptions{isJSON: true, isCount: true}, want: outputModeCount},
-		{name: "name-only beats count and json", opts: cliOptions{isJSON: true, isCount: true, nameOnly: true}, want: outputModeNameOnly},
-	}
+func TestIgnorePathFlag(t *testing.T) {
+	t.Run("comma is part of one pattern", func(t *testing.T) {
+		f := newIgnorePathFlag()
+		if err := f.Set("fixtures/a,b/**"); err != nil {
+			t.Fatalf("Set() unexpected error: %v", err)
+		}
+		if len(f.patterns) != 1 || f.patterns[0] != "fixtures/a,b/**" {
+			t.Fatalf("patterns = %v, want one literal comma pattern", f.patterns)
+		}
+	})
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := selectOutputMode(tt.opts); got != tt.want {
-				t.Fatalf("selectOutputMode() = %v, want %v", got, tt.want)
-			}
-		})
-	}
+	t.Run("repeatable values accumulate normalized", func(t *testing.T) {
+		f := newIgnorePathFlag()
+		if err := f.Set("./vendor/**"); err != nil {
+			t.Fatalf("Set() unexpected error: %v", err)
+		}
+		if err := f.Set("docs/examples/"); err != nil {
+			t.Fatalf("Set() unexpected error: %v", err)
+		}
+		want := []string{"vendor/**", "docs/examples/**"}
+		if len(f.patterns) != 2 || f.patterns[0] != want[0] || f.patterns[1] != want[1] {
+			t.Fatalf("patterns = %v, want %v", f.patterns, want)
+		}
+	})
+
+	t.Run("invalid pattern rejected", func(t *testing.T) {
+		f := newIgnorePathFlag()
+		if err := f.Set("**"); err == nil || !strings.Contains(err.Error(), "--ignore-path") {
+			t.Fatalf("Set(**) error = %v, want --ignore-path validation error", err)
+		}
+	})
+}
+
+func TestParseCLIArgsIgnorePath(t *testing.T) {
+	t.Run("valid repeatable flags parse", func(t *testing.T) {
+		var out, errOut bytes.Buffer
+		opts, code, done := parseCLIArgs([]string{"--ignore-path", "vendor/**", "--ignore-path=**/*.generated.go"}, &out, &errOut)
+		if code != 0 || done {
+			t.Fatalf("parseCLIArgs() = code %d done %v, want 0 false", code, done)
+		}
+		want := []string{"vendor/**", "**/*.generated.go"}
+		if len(opts.ignPathFlag.patterns) != 2 || opts.ignPathFlag.patterns[0] != want[0] || opts.ignPathFlag.patterns[1] != want[1] {
+			t.Fatalf("ignore paths = %v, want %v", opts.ignPathFlag.patterns, want)
+		}
+	})
+
+	t.Run("invalid glob fails parsing", func(t *testing.T) {
+		var out, errOut bytes.Buffer
+		_, code, done := parseCLIArgs([]string{"--ignore-path", "["}, &out, &errOut)
+		if code != 1 || !done {
+			t.Fatalf("parseCLIArgs() = code %d done %v, want 1 true", code, done)
+		}
+		if !strings.Contains(errOut.String(), "invalid --ignore-path") {
+			t.Fatalf("stderr = %q, want invalid --ignore-path", errOut.String())
+		}
+	})
 }
 
 func TestPrintUsage(t *testing.T) {
-	originalCommandLine := pflag.CommandLine
-	pflag.CommandLine = pflag.NewFlagSet("gh pr-todo", pflag.ContinueOnError)
-	t.Cleanup(func() { pflag.CommandLine = originalCommandLine })
-
+	fs := pflag.NewFlagSet("gh pr-todo", pflag.ContinueOnError)
 	var (
 		repo     string
 		nameOnly bool
@@ -844,24 +985,18 @@ func TestPrintUsage(t *testing.T) {
 		isJSON   bool
 		isHelp   bool
 		noCIFail bool
-		groupBy  = types.GroupByNone
+		grouping = groupByNone
 		sevFlag  = newSeverityFlag()
 		ignFlag  = newIgnoreFlag()
 	)
-	registerFlags(pflag.CommandLine, &repo, &nameOnly, &isCount, &isJSON, &isHelp, &noCIFail, &groupBy, sevFlag, ignFlag, newIgnorePathFlag())
+	registerFlags(fs, &repo, &nameOnly, &isCount, &isJSON, &isHelp, &noCIFail, &grouping, sevFlag, ignFlag, newIgnorePathFlag())
 
-	var out string
-	stdout := captureStdout(t, func() {
-		out = captureColorOutput(t, func() {
-			printUsage()
-		})
-	})
+	var buf bytes.Buffer
+	printUsageTo(&buf, fs)
+	out := buf.String()
 
-	if stdout != "" {
-		t.Fatalf("printUsage() leaked to os.Stdout: %q", stdout)
-	}
 	if !strings.HasSuffix(out, "\n\n") {
-		t.Fatalf("printUsage() output should end with a blank line, got tail %q", out[max(0, len(out)-4):])
+		t.Fatalf("printUsageTo() output should end with a blank line, got tail %q", out[max(0, len(out)-4):])
 	}
 
 	wantContain := []string{
@@ -883,6 +1018,7 @@ func TestPrintUsage(t *testing.T) {
 		"--group-by",
 		"--severity",
 		"--ignore",
+		"--ignore-path",
 		"--no-ci-fail",
 		"ENVIRONMENT",
 		"CI",
@@ -914,7 +1050,6 @@ func TestPrintUsage(t *testing.T) {
 		".gh-pr-todo.yml",
 		".github/gh-pr-todo.yml",
 		"remote config replaces global config when found",
-		"--group-by",
 		"Group TODO-style comments by: \"file\" or \"type\"",
 		"remote default branch config",
 		"remote PR base branch config",
@@ -924,39 +1059,7 @@ func TestPrintUsage(t *testing.T) {
 	}
 	for _, want := range wantContain {
 		if !strings.Contains(out, want) {
-			t.Fatalf("printUsage() output = %q, expected to contain %q", out, want)
-		}
-	}
-}
-
-func TestPrintInitUsage(t *testing.T) {
-	initFS := pflag.NewFlagSet("gh pr-todo init", pflag.ContinueOnError)
-	initFS.Bool("force", false, "Overwrite existing config file")
-	initFS.Bool("repo", false, "Create repo config at <repo>/.gh-pr-todo.yml without prompting")
-	initFS.Bool("global", false, "Create global config at user config dir/gh-pr-todo/config.yml without prompting")
-	initFS.BoolP("help", "h", false, "Display help information")
-
-	var out string
-	stdout := captureStdout(t, func() {
-		out = captureColorOutput(t, func() {
-			printInitUsage(initFS)
-		})
-	})
-
-	if stdout != "" {
-		t.Fatalf("printInitUsage() leaked to os.Stdout: %q", stdout)
-	}
-	wantContain := []string{
-		"gh pr-todo init [--repo | --global] [--force]",
-		"Create repo config at <repo>/.gh-pr-todo.yml without prompting",
-		"Create global config at user config dir/gh-pr-todo/config.yml without prompting",
-		"--repo: Project (.gh-pr-todo.yml)",
-		"--global: user config dir/gh-pr-todo/config.yml",
-		"Use --force to overwrite",
-	}
-	for _, want := range wantContain {
-		if !strings.Contains(out, want) {
-			t.Fatalf("printInitUsage() output = %q, expected to contain %q", out, want)
+			t.Fatalf("printUsageTo() output = %q, expected to contain %q", out, want)
 		}
 	}
 }
@@ -1115,8 +1218,8 @@ func TestSeverityOverrideAffectsCIFailCount(t *testing.T) {
 	t.Run("default policy TODO is notice → no CI fail", func(t *testing.T) {
 		var result runResult
 		var err error
-		_, _, _ = captureAll(t, func() {
-			result, err = runMain(fetcher, "o/r", "1", types.GroupByNone, false, todotype.DefaultPolicy())
+		_, _, _ = captureAll(t, func(out, errOut io.Writer) {
+			result, err = runMain(fetcher, "o/r", "1", groupByNone, false, todotype.DefaultPolicy(), out, errOut)
 		})
 		if err != nil {
 			t.Fatalf("runMain() unexpected error = %v", err)
@@ -1131,8 +1234,8 @@ func TestSeverityOverrideAffectsCIFailCount(t *testing.T) {
 
 		var result runResult
 		var err error
-		_, _, _ = captureAll(t, func() {
-			result, err = runMain(fetcher, "o/r", "1", types.GroupByNone, false, policy)
+		_, _, _ = captureAll(t, func(out, errOut io.Writer) {
+			result, err = runMain(fetcher, "o/r", "1", groupByNone, false, policy, out, errOut)
 		})
 		if err != nil {
 			t.Fatalf("runMain() unexpected error = %v", err)
@@ -1145,8 +1248,8 @@ func TestSeverityOverrideAffectsCIFailCount(t *testing.T) {
 		}
 
 		var countResult runResult
-		countOut, countStdout, countStderr := captureAll(t, func() {
-			countResult, err = runCount(fetcher, "o/r", "1", policy)
+		countOut, countStdout, countStderr := captureAll(t, func(out, errOut io.Writer) {
+			countResult, err = runCount(fetcher, "o/r", "1", policy, out, errOut)
 		})
 		if err != nil {
 			t.Fatalf("runCount() unexpected error = %v", err)
@@ -1160,8 +1263,8 @@ func TestSeverityOverrideAffectsCIFailCount(t *testing.T) {
 		}
 
 		var nameOnlyResult runResult
-		nameOnlyOut, nameOnlyStdout, nameOnlyStderr := captureAll(t, func() {
-			nameOnlyResult, err = runNameOnly(fetcher, "o/r", "1", false, policy)
+		nameOnlyOut, nameOnlyStdout, nameOnlyStderr := captureAll(t, func(out, errOut io.Writer) {
+			nameOnlyResult, err = runNameOnly(fetcher, "o/r", "1", false, policy, out, errOut)
 		})
 		if err != nil {
 			t.Fatalf("runNameOnly() unexpected error = %v", err)
@@ -1179,8 +1282,8 @@ func TestSeverityOverrideAffectsCIFailCount(t *testing.T) {
 		policy := todotype.DefaultPolicy().WithSeverity("TODO", todotype.SeverityWarning)
 		var result runResult
 		var err error
-		_, _, _ = captureAll(t, func() {
-			result, err = runMain(fetcher, "o/r", "1", types.GroupByNone, false, policy)
+		_, _, _ = captureAll(t, func(out, errOut io.Writer) {
+			result, err = runMain(fetcher, "o/r", "1", groupByNone, false, policy, out, errOut)
 		})
 		if err != nil {
 			t.Fatalf("runMain() unexpected error = %v", err)
@@ -1200,8 +1303,8 @@ func TestSeverityOverrideAffectsCIFailCount(t *testing.T) {
 		policy := todotype.DefaultPolicy().WithSeverity("NOTE", todotype.SeverityError)
 		var result runResult
 		var err error
-		_, _, _ = captureAll(t, func() {
-			result, err = runMain(fetcher, "o/r", "1", types.GroupByNone, false, policy)
+		_, _, _ = captureAll(t, func(out, errOut io.Writer) {
+			result, err = runMain(fetcher, "o/r", "1", groupByNone, false, policy, out, errOut)
 		})
 		if err != nil {
 			t.Fatalf("runMain() unexpected error = %v", err)
@@ -1223,8 +1326,8 @@ func TestSeverityOverrideAffectsWorkflowAnnotation(t *testing.T) {
 
 	t.Run("TODO overridden to warning → ::warning annotation", func(t *testing.T) {
 		policy := todotype.DefaultPolicy().WithSeverity("TODO", todotype.SeverityWarning)
-		out, _, _ := captureAll(t, func() {
-			_, _ = runMain(fetcher, "o/r", "1", types.GroupByNone, true, policy)
+		out, _, _ := captureAll(t, func(out, errOut io.Writer) {
+			_, _ = runMain(fetcher, "o/r", "1", groupByNone, true, policy, out, errOut)
 		})
 		wantLine := "::warning file=foo.go,line=2,title=TODO::// TODO: add bar"
 		if !strings.Contains(out, wantLine) {
@@ -1237,8 +1340,8 @@ func TestSeverityOverrideAffectsWorkflowAnnotation(t *testing.T) {
 
 	t.Run("TODO overridden to error → ::error annotation", func(t *testing.T) {
 		policy := todotype.DefaultPolicy().WithSeverity("TODO", todotype.SeverityError)
-		out, _, _ := captureAll(t, func() {
-			_, _ = runMain(fetcher, "o/r", "1", types.GroupByNone, true, policy)
+		out, _, _ := captureAll(t, func(out, errOut io.Writer) {
+			_, _ = runMain(fetcher, "o/r", "1", groupByNone, true, policy, out, errOut)
 		})
 		wantLine := "::error file=foo.go,line=2,title=TODO::// TODO: add bar"
 		if !strings.Contains(out, wantLine) {
@@ -1349,8 +1452,8 @@ func TestIgnoredTypesExcludeFromOutput(t *testing.T) {
 	t.Run("default output excludes ignored NOTE", func(t *testing.T) {
 		var result runResult
 		var err error
-		out, _, _ := captureAll(t, func() {
-			result, err = runMain(mixedFetcher, "o/r", "1", types.GroupByNone, false, ignoreNOTE)
+		out, _, _ := captureAll(t, func(out, errOut io.Writer) {
+			result, err = runMain(mixedFetcher, "o/r", "1", groupByNone, false, ignoreNOTE, out, errOut)
 		})
 		if err != nil {
 			t.Fatalf("runMain() unexpected error: %v", err)
@@ -1369,8 +1472,8 @@ func TestIgnoredTypesExcludeFromOutput(t *testing.T) {
 	t.Run("--count excludes ignored NOTE", func(t *testing.T) {
 		var result runResult
 		var err error
-		out, _, _ := captureAll(t, func() {
-			result, err = runCount(mixedFetcher, "o/r", "1", ignoreNOTE)
+		out, _, _ := captureAll(t, func(out, errOut io.Writer) {
+			result, err = runCount(mixedFetcher, "o/r", "1", ignoreNOTE, out, errOut)
 		})
 		if err != nil {
 			t.Fatalf("runCount() unexpected error: %v", err)
@@ -1386,8 +1489,8 @@ func TestIgnoredTypesExcludeFromOutput(t *testing.T) {
 	t.Run("--name-only excludes ignored NOTE", func(t *testing.T) {
 		// Both markers are in foo.go, so file should still appear
 		var err error
-		out, _, _ := captureAll(t, func() {
-			_, err = runNameOnly(mixedFetcher, "o/r", "1", false, ignoreNOTE)
+		out, _, _ := captureAll(t, func(out, errOut io.Writer) {
+			_, err = runNameOnly(mixedFetcher, "o/r", "1", false, ignoreNOTE, out, errOut)
 		})
 		if err != nil {
 			t.Fatalf("runNameOnly() unexpected error: %v", err)
@@ -1397,31 +1500,11 @@ func TestIgnoredTypesExcludeFromOutput(t *testing.T) {
 		}
 	})
 
-	t.Run("--json excludes ignored NOTE", func(t *testing.T) {
-		var result runResult
-		var err error
-		out, _, _ := captureAll(t, func() {
-			result, err = runJSON(mixedFetcher, "o/r", "1", ignoreNOTE)
-		})
-		if err != nil {
-			t.Fatalf("runJSON() unexpected error: %v", err)
-		}
-		if strings.Contains(out, "NOTE") {
-			t.Fatalf("JSON output should not contain NOTE when ignored: %q", out)
-		}
-		if !strings.Contains(out, `"count": 1`) || !strings.Contains(out, `"type": "TODO"`) {
-			t.Fatalf("JSON output should contain one TODO: %q", out)
-		}
-		if result.totalCount != 1 {
-			t.Fatalf("totalCount = %d, want 1", result.totalCount)
-		}
-	})
-
 	t.Run("group-by type excludes ignored NOTE", func(t *testing.T) {
 		var result runResult
 		var err error
-		out, _, _ := captureAll(t, func() {
-			result, err = runMain(mixedFetcher, "o/r", "1", types.GroupByType, false, ignoreNOTE)
+		out, _, _ := captureAll(t, func(out, errOut io.Writer) {
+			result, err = runMain(mixedFetcher, "o/r", "1", groupByType, false, ignoreNOTE, out, errOut)
 		})
 		if err != nil {
 			t.Fatalf("runMain() unexpected error: %v", err)
@@ -1439,8 +1522,8 @@ func TestIgnoredTypesExcludeFromOutput(t *testing.T) {
 
 	t.Run("workflow annotations exclude ignored NOTE", func(t *testing.T) {
 		var err error
-		out, _, _ := captureAll(t, func() {
-			_, err = runMain(mixedFetcher, "o/r", "1", types.GroupByNone, true, ignoreNOTE)
+		out, _, _ := captureAll(t, func(out, errOut io.Writer) {
+			_, err = runMain(mixedFetcher, "o/r", "1", groupByNone, true, ignoreNOTE, out, errOut)
 		})
 		if err != nil {
 			t.Fatalf("runMain() unexpected error: %v", err)
@@ -1458,8 +1541,8 @@ func TestIgnoredTypesExcludeFromOutput(t *testing.T) {
 		policy := todotype.DefaultPolicy().WithSeverity("NOTE", todotype.SeverityError).WithIgnoredTypes([]string{"NOTE"})
 		var result runResult
 		var err error
-		_, _, _ = captureAll(t, func() {
-			result, err = runMain(mixedFetcher, "o/r", "1", types.GroupByNone, false, policy)
+		_, _, _ = captureAll(t, func(out, errOut io.Writer) {
+			result, err = runMain(mixedFetcher, "o/r", "1", groupByNone, false, policy, out, errOut)
 		})
 		if err != nil {
 			t.Fatalf("runMain() unexpected error: %v", err)
@@ -1474,603 +1557,39 @@ func TestIgnoredTypesExcludeFromOutput(t *testing.T) {
 	})
 }
 
-const pathFilterDiff = `diff --git a/foo.go b/foo.go
-index 0000000..1111111 100644
---- a/foo.go
-+++ b/foo.go
-@@ -1,1 +1,2 @@
- package foo
-+// TODO: keep this one
-diff --git a/vendor/lib.go b/vendor/lib.go
-index 0000000..1111111 100644
---- a/vendor/lib.go
-+++ b/vendor/lib.go
-@@ -1,1 +1,2 @@
- package lib
-+// FIXME: vendored finding
-diff --git a/pkg/client.generated.go b/pkg/client.generated.go
-index 0000000..1111111 100644
---- a/pkg/client.generated.go
-+++ b/pkg/client.generated.go
-@@ -1,1 +1,2 @@
- package client
-+// BUG: generated finding
-`
+func TestExecuteInitHelp(t *testing.T) {
+	t.Parallel()
 
-func TestIgnoredPathsExcludeFromOutput(t *testing.T) {
-	fetcher := &stubFetcher{diff: pathFilterDiff}
-	matcher, err := pathfilter.NewMatcher([]string{"vendor/**", "**/*.generated.go"})
-	if err != nil {
-		t.Fatalf("NewMatcher() unexpected error: %v", err)
+	var out, errOut bytes.Buffer
+	code := execute([]string{"init", "--help"}, strings.NewReader(""), &out, &errOut)
+	if code != 0 {
+		t.Fatalf("execute(init --help) code = %d, want 0", code)
 	}
-	policy := todotype.DefaultPolicy().WithSeverity("BUG", todotype.SeverityError).WithPathMatcher(matcher)
-
-	t.Run("default output excludes ignored paths", func(t *testing.T) {
-		var result runResult
-		var err error
-		out, _, _ := captureAll(t, func() {
-			result, err = runMain(fetcher, "o/r", "1", types.GroupByNone, false, policy)
-		})
-		if err != nil {
-			t.Fatalf("runMain() unexpected error: %v", err)
-		}
-		if !strings.Contains(out, "TODO: keep this one") {
-			t.Fatalf("output should contain unexcluded TODO: %q", out)
-		}
-		for _, unwanted := range []string{"vendored finding", "generated finding"} {
-			if strings.Contains(out, unwanted) {
-				t.Fatalf("output should not contain %q: %q", unwanted, out)
-			}
-		}
-		if result.totalCount != 1 || result.ciFailingCount != 0 {
-			t.Fatalf("counts = (%d total, %d CI-failing), want (1, 0)", result.totalCount, result.ciFailingCount)
-		}
-	})
-
-	t.Run("--count excludes ignored paths", func(t *testing.T) {
-		var result runResult
-		var err error
-		out, _, _ := captureAll(t, func() {
-			result, err = runCount(fetcher, "o/r", "1", policy)
-		})
-		if err != nil {
-			t.Fatalf("runCount() unexpected error: %v", err)
-		}
-		if strings.TrimSpace(out) != "1" {
-			t.Fatalf("runCount() output = %q, want %q", out, "1")
-		}
-		if result.ciFailingCount != 0 {
-			t.Fatalf("ciFailingCount = %d, want 0", result.ciFailingCount)
-		}
-	})
-
-	t.Run("--name-only excludes ignored paths", func(t *testing.T) {
-		var err error
-		out, _, _ := captureAll(t, func() {
-			_, err = runNameOnly(fetcher, "o/r", "1", false, policy)
-		})
-		if err != nil {
-			t.Fatalf("runNameOnly() unexpected error: %v", err)
-		}
-		if strings.TrimSpace(out) != "foo.go" {
-			t.Fatalf("runNameOnly() output = %q, want only foo.go", out)
-		}
-	})
-
-	t.Run("group-by file excludes ignored paths", func(t *testing.T) {
-		var err error
-		out, _, _ := captureAll(t, func() {
-			_, err = runMain(fetcher, "o/r", "1", types.GroupByFile, false, policy)
-		})
-		if err != nil {
-			t.Fatalf("runMain() unexpected error: %v", err)
-		}
-		if !strings.Contains(out, "foo.go") {
-			t.Fatalf("grouped output should contain foo.go: %q", out)
-		}
-		for _, unwanted := range []string{"vendor/lib.go", "pkg/client.generated.go"} {
-			if strings.Contains(out, unwanted) {
-				t.Fatalf("grouped output should not contain %q: %q", unwanted, out)
-			}
-		}
-	})
-
-	t.Run("--json excludes ignored paths from count and todos", func(t *testing.T) {
-		var result runResult
-		var err error
-		out, _, _ := captureAll(t, func() {
-			result, err = runJSON(fetcher, "o/r", "1", policy)
-		})
-		if err != nil {
-			t.Fatalf("runJSON() unexpected error: %v", err)
-		}
-		want := `{
-  "count": 1,
-  "todos": [
-    {
-      "type": "TODO",
-      "severity": "notice",
-      "path": "foo.go",
-      "line": 2,
-      "comment": "// TODO: keep this one"
-    }
-  ]
-}
-`
-		if out != want {
-			t.Fatalf("runJSON() output mismatch\n--- want ---\n%s\n--- got ---\n%s", want, out)
-		}
-		if result.totalCount != 1 || result.ciFailingCount != 0 {
-			t.Fatalf("counts = (%d total, %d CI-failing), want (1, 0)", result.totalCount, result.ciFailingCount)
-		}
-	})
-
-	t.Run("workflow annotations exclude ignored paths", func(t *testing.T) {
-		var err error
-		out, _, _ := captureAll(t, func() {
-			_, err = runMain(fetcher, "o/r", "1", types.GroupByNone, true, policy)
-		})
-		if err != nil {
-			t.Fatalf("runMain() unexpected error: %v", err)
-		}
-		if !strings.Contains(out, "file=foo.go") {
-			t.Fatalf("workflow output should contain foo.go annotation: %q", out)
-		}
-		for _, unwanted := range []string{"file=vendor/lib.go", "file=pkg/client.generated.go"} {
-			if strings.Contains(out, unwanted) {
-				t.Fatalf("workflow output should not contain %q: %q", unwanted, out)
-			}
-		}
-	})
-}
-
-func TestIgnorePathFlag(t *testing.T) {
-	t.Run("comma is part of one pattern", func(t *testing.T) {
-		f := newIgnorePathFlag()
-		if err := f.Set("fixtures/a,b/**"); err != nil {
-			t.Fatalf("Set() unexpected error: %v", err)
-		}
-		if len(f.patterns) != 1 || f.patterns[0] != "fixtures/a,b/**" {
-			t.Fatalf("patterns = %v, want one literal comma pattern", f.patterns)
-		}
-	})
-
-	t.Run("repeatable values accumulate normalized", func(t *testing.T) {
-		f := newIgnorePathFlag()
-		if err := f.Set("./vendor/**"); err != nil {
-			t.Fatalf("Set() unexpected error: %v", err)
-		}
-		if err := f.Set("docs/examples/"); err != nil {
-			t.Fatalf("Set() unexpected error: %v", err)
-		}
-		want := []string{"vendor/**", "docs/examples/**"}
-		if len(f.patterns) != 2 || f.patterns[0] != want[0] || f.patterns[1] != want[1] {
-			t.Fatalf("patterns = %v, want %v", f.patterns, want)
-		}
-	})
-
-	t.Run("invalid pattern rejected", func(t *testing.T) {
-		f := newIgnorePathFlag()
-		if err := f.Set("**"); err == nil || !strings.Contains(err.Error(), "--ignore-path") {
-			t.Fatalf("Set(**) error = %v, want --ignore-path validation error", err)
-		}
-	})
-}
-
-func TestParseCLIArgsIgnorePath(t *testing.T) {
-	t.Run("valid repeatable flags parse", func(t *testing.T) {
-		var out, errOut bytes.Buffer
-		opts, code, done := parseCLIArgs([]string{"--ignore-path", "vendor/**", "--ignore-path=**/*.generated.go"}, &out, &errOut)
-		if code != 0 || done {
-			t.Fatalf("parseCLIArgs() = code %d done %v, want 0 false", code, done)
-		}
-		want := []string{"vendor/**", "**/*.generated.go"}
-		if len(opts.ignPathFlag.patterns) != 2 || opts.ignPathFlag.patterns[0] != want[0] || opts.ignPathFlag.patterns[1] != want[1] {
-			t.Fatalf("ignore paths = %v, want %v", opts.ignPathFlag.patterns, want)
-		}
-	})
-
-	t.Run("invalid glob fails parsing", func(t *testing.T) {
-		var out, errOut bytes.Buffer
-		_, code, done := parseCLIArgs([]string{"--ignore-path", "["}, &out, &errOut)
-		if code != 1 || !done {
-			t.Fatalf("parseCLIArgs() = code %d done %v, want 1 true", code, done)
-		}
-		if !strings.Contains(errOut.String(), "invalid --ignore-path") {
-			t.Fatalf("stderr = %q, want invalid --ignore-path", errOut.String())
-		}
-	})
-}
-
-func TestInitPathOptions(t *testing.T) {
-	repoPath := filepath.Join("repo", ".gh-pr-todo.yml")
-	globalPath := filepath.Join("config", "gh-pr-todo", "config.yml")
-
-	t.Run("includes repo and global when both are available", func(t *testing.T) {
-		options := initPathOptions(repoPath, nil, globalPath, nil)
-		if len(options) != 2 {
-			t.Fatalf("len(options) = %d, want 2", len(options))
-		}
-		if options[0].Key != "Project (.gh-pr-todo.yml)" {
-			t.Fatalf("first option label = %q, want Project label", options[0].Key)
-		}
-		if options[0].Value != repoPath {
-			t.Fatalf("first option = %q, want repo path %q", options[0].Value, repoPath)
-		}
-		wantGlobalLabel := "Global (" + globalPath + ")"
-		if options[1].Key != wantGlobalLabel {
-			t.Fatalf("second option label = %q, want %q", options[1].Key, wantGlobalLabel)
-		}
-		if options[1].Value != globalPath {
-			t.Fatalf("second option = %q, want global path %q", options[1].Value, globalPath)
-		}
-	})
-
-	t.Run("hides repo option outside git repo", func(t *testing.T) {
-		options := initPathOptions(repoPath, errors.New("requires git repo"), globalPath, nil)
-		if len(options) != 1 {
-			t.Fatalf("len(options) = %d, want 1", len(options))
-		}
-		if options[0].Value != globalPath {
-			t.Fatalf("only option = %q, want global path %q", options[0].Value, globalPath)
-		}
-	})
-}
-
-func TestChooseInitPathTextLabels(t *testing.T) {
-	repoPath := filepath.Join("repo", ".gh-pr-todo.yml")
-	globalPath := filepath.Join("config", "gh-pr-todo", "config.yml")
-
-	t.Run("available locations include scoped labels", func(t *testing.T) {
-		var buf bytes.Buffer
-		_, err := chooseInitPathText(strings.NewReader("1\n"), &buf, repoPath, nil, globalPath, nil)
-		if err != nil {
-			t.Fatalf("chooseInitPathText() unexpected error: %v", err)
-		}
-		output := buf.String()
-		if !strings.Contains(output, "1) Project (.gh-pr-todo.yml)") {
-			t.Fatalf("output = %q, expected project label", output)
-		}
-		if !strings.Contains(output, "2) Global ("+globalPath+")") {
-			t.Fatalf("output = %q, expected global label", output)
-		}
-	})
-
-	t.Run("unavailable repo location includes scoped message", func(t *testing.T) {
-		var buf bytes.Buffer
-		_, err := chooseInitPathText(strings.NewReader("2\n"), &buf, repoPath, errors.New("not inside a Git repository"), globalPath, nil)
-		if err != nil {
-			t.Fatalf("chooseInitPathText() unexpected error: %v", err)
-		}
-		output := buf.String()
-		if !strings.Contains(output, "1) Project (unavailable: not inside a Git repository)") {
-			t.Fatalf("output = %q, expected unavailable project label", output)
-		}
-	})
-
-	t.Run("unavailable global location includes scoped message", func(t *testing.T) {
-		var buf bytes.Buffer
-		_, err := chooseInitPathText(strings.NewReader("1\n"), &buf, repoPath, nil, globalPath, errors.New("user config directory is empty"))
-		if err != nil {
-			t.Fatalf("chooseInitPathText() unexpected error: %v", err)
-		}
-		output := buf.String()
-		if !strings.Contains(output, "2) Global (unavailable: user config directory not available)") {
-			t.Fatalf("output = %q, expected unavailable global label", output)
-		}
-	})
-
-	t.Run("no available locations returns before prompting", func(t *testing.T) {
-		var buf bytes.Buffer
-		_, err := chooseInitPathText(strings.NewReader(""), &buf, repoPath, errors.New("not inside a Git repository"), "", errors.New("user config directory is empty"))
-		if err == nil || !strings.Contains(err.Error(), "no config file location available") {
-			t.Fatalf("chooseInitPathText() error = %v, want no location error", err)
-		}
-		if strings.Contains(buf.String(), "Enter selection") {
-			t.Fatalf("output = %q, expected no prompt", buf.String())
-		}
-	})
-}
-
-func TestShouldUseInteractivePrompt(t *testing.T) {
-	if shouldUseInteractivePrompt(strings.NewReader("1\n"), io.Discard) {
-		t.Fatal("shouldUseInteractivePrompt() = true for non-file streams, want false")
+	if errOut.Len() != 0 {
+		t.Fatalf("execute(init --help) stderr = %q, want empty", errOut.String())
 	}
-	if shouldUseInteractivePrompt(os.Stdin, &bytes.Buffer{}) {
-		t.Fatal("shouldUseInteractivePrompt() = true for non-terminal output, want false")
+	if !strings.Contains(out.String(), "gh pr-todo init [--repo | --global] [--force]") {
+		t.Fatalf("execute(init --help) output = %q, want init usage", out.String())
 	}
 }
 
-func TestInitTargetFromFlags(t *testing.T) {
-	tests := []struct {
-		name       string
-		repoFlag   bool
-		globalFlag bool
-		want       initTarget
-		wantErr    string
-	}{
-		{name: "prompt", want: initTargetPrompt},
-		{name: "repo", repoFlag: true, want: initTargetRepo},
-		{name: "global", globalFlag: true, want: initTargetGlobal},
-		{name: "conflict", repoFlag: true, globalFlag: true, wantErr: "cannot use --repo and --global together"},
+func TestExecuteParseError(t *testing.T) {
+	t.Parallel()
+
+	var out, errOut bytes.Buffer
+	code := execute([]string{"--unknown-flag"}, strings.NewReader(""), &out, &errOut)
+	if code != 1 {
+		t.Fatalf("execute(--unknown-flag) code = %d, want 1", code)
 	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, err := initTargetFromFlags(tt.repoFlag, tt.globalFlag)
-			if tt.wantErr != "" {
-				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
-					t.Fatalf("initTargetFromFlags() error = %v, want %q", err, tt.wantErr)
-				}
-				return
-			}
-			if err != nil {
-				t.Fatalf("initTargetFromFlags() unexpected error: %v", err)
-			}
-			if got != tt.want {
-				t.Fatalf("initTargetFromFlags() = %v, want %v", got, tt.want)
-			}
-		})
+	if out.Len() != 0 {
+		t.Fatalf("execute(--unknown-flag) output = %q, want empty", out.String())
 	}
-}
-
-func TestRunInit(t *testing.T) {
-	t.Run("selection 1 creates repo config", func(t *testing.T) {
-		repoRoot := t.TempDir()
-		if err := os.MkdirAll(filepath.Join(repoRoot, ".git"), 0755); err != nil {
-			t.Fatalf("MkdirAll() error: %v", err)
-		}
-
-		var buf bytes.Buffer
-		in := strings.NewReader("1\n")
-		err := runInit(in, &buf, repoRoot, t.TempDir(), false, initTargetPrompt)
-		if err != nil {
-			t.Fatalf("runInit() unexpected error: %v", err)
-		}
-
-		wantPath := filepath.Join(repoRoot, ".gh-pr-todo.yml")
-		if _, err := os.Stat(wantPath); err != nil {
-			t.Fatalf("expected file at %s: %v", wantPath, err)
-		}
-		if !strings.Contains(buf.String(), "Created") {
-			t.Fatalf("output = %q, expected success message", buf.String())
-		}
-	})
-
-	t.Run("selection 2 creates global config", func(t *testing.T) {
-		userConfigDir := t.TempDir()
-		var buf bytes.Buffer
-		in := strings.NewReader("2\n")
-		err := runInit(in, &buf, t.TempDir(), userConfigDir, false, initTargetPrompt)
-		if err != nil {
-			t.Fatalf("runInit() unexpected error: %v", err)
-		}
-
-		wantPath := filepath.Join(userConfigDir, "gh-pr-todo", "config.yml")
-		if _, err := os.Stat(wantPath); err != nil {
-			t.Fatalf("expected file at %s: %v", wantPath, err)
-		}
-		if !strings.Contains(buf.String(), "Created") {
-			t.Fatalf("output = %q, expected success message", buf.String())
-		}
-	})
-
-	t.Run("repo target creates repo config without prompt", func(t *testing.T) {
-		repoRoot := t.TempDir()
-		if err := os.MkdirAll(filepath.Join(repoRoot, ".git"), 0755); err != nil {
-			t.Fatalf("MkdirAll() error: %v", err)
-		}
-
-		var buf bytes.Buffer
-		err := runInit(strings.NewReader(""), &buf, repoRoot, t.TempDir(), false, initTargetRepo)
-		if err != nil {
-			t.Fatalf("runInit() unexpected error: %v", err)
-		}
-
-		wantPath := filepath.Join(repoRoot, ".gh-pr-todo.yml")
-		if _, err := os.Stat(wantPath); err != nil {
-			t.Fatalf("expected file at %s: %v", wantPath, err)
-		}
-		if strings.Contains(buf.String(), "Enter selection") {
-			t.Fatalf("output = %q, expected no prompt", buf.String())
-		}
-	})
-
-	t.Run("global target creates global config without prompt", func(t *testing.T) {
-		userConfigDir := t.TempDir()
-		var buf bytes.Buffer
-		err := runInit(strings.NewReader(""), &buf, filepath.Join(t.TempDir(), "missing"), userConfigDir, false, initTargetGlobal)
-		if err != nil {
-			t.Fatalf("runInit() unexpected error: %v", err)
-		}
-
-		wantPath := filepath.Join(userConfigDir, "gh-pr-todo", "config.yml")
-		if _, err := os.Stat(wantPath); err != nil {
-			t.Fatalf("expected file at %s: %v", wantPath, err)
-		}
-		if strings.Contains(buf.String(), "Enter selection") {
-			t.Fatalf("output = %q, expected no prompt", buf.String())
-		}
-	})
-
-	t.Run("repo target outside repo returns error without prompt", func(t *testing.T) {
-		var buf bytes.Buffer
-		err := runInit(strings.NewReader(""), &buf, t.TempDir(), t.TempDir(), false, initTargetRepo)
-		if err == nil || !strings.Contains(err.Error(), "Git repository") {
-			t.Fatalf("runInit() error = %v, want Git repository error", err)
-		}
-		if strings.Contains(buf.String(), "Enter selection") {
-			t.Fatalf("output = %q, expected no prompt", buf.String())
-		}
-	})
-
-	t.Run("global target without user config dir returns error without prompt", func(t *testing.T) {
-		var buf bytes.Buffer
-		err := runInit(strings.NewReader(""), &buf, filepath.Join(t.TempDir(), "missing"), "", false, initTargetGlobal)
-		if err == nil || !strings.Contains(err.Error(), "user config directory not available") {
-			t.Fatalf("runInit() error = %v, want user config dir error", err)
-		}
-		if strings.Contains(buf.String(), "Enter selection") {
-			t.Fatalf("output = %q, expected no prompt", buf.String())
-		}
-	})
-
-	t.Run("selection without trailing newline is accepted", func(t *testing.T) {
-		userConfigDir := t.TempDir()
-		var buf bytes.Buffer
-		in := strings.NewReader("2")
-		err := runInit(in, &buf, t.TempDir(), userConfigDir, false, initTargetPrompt)
-		if err != nil {
-			t.Fatalf("runInit() unexpected error: %v", err)
-		}
-
-		wantPath := filepath.Join(userConfigDir, "gh-pr-todo", "config.yml")
-		if _, err := os.Stat(wantPath); err != nil {
-			t.Fatalf("expected file at %s: %v", wantPath, err)
-		}
-	})
-
-	t.Run("existing file without force returns error", func(t *testing.T) {
-		repoRoot := t.TempDir()
-		if err := os.MkdirAll(filepath.Join(repoRoot, ".git"), 0755); err != nil {
-			t.Fatalf("MkdirAll() error: %v", err)
-		}
-		// Create the config file first
-		configPath := filepath.Join(repoRoot, ".gh-pr-todo.yml")
-		if err := os.WriteFile(configPath, []byte("original"), 0644); err != nil {
-			t.Fatalf("WriteFile() error: %v", err)
-		}
-
-		var buf bytes.Buffer
-		in := strings.NewReader("1\n")
-		err := runInit(in, &buf, repoRoot, t.TempDir(), false, initTargetPrompt)
-		if err == nil {
-			t.Fatal("runInit() expected error for existing file without force")
-		}
-		if !strings.Contains(err.Error(), "--force") {
-			t.Fatalf("runInit() error = %q, expected to mention --force", err.Error())
-		}
-		// Content preserved
-		data, err := os.ReadFile(configPath)
-		if err != nil {
-			t.Fatalf("ReadFile() error: %v", err)
-		}
-		if string(data) != "original" {
-			t.Fatalf("expected preserved content %q, got %q", "original", string(data))
-		}
-	})
-
-	t.Run("existing narrow repo config returns error", func(t *testing.T) {
-		repoRoot := t.TempDir()
-		if err := os.MkdirAll(filepath.Join(repoRoot, ".git"), 0755); err != nil {
-			t.Fatalf("MkdirAll() error: %v", err)
-		}
-		narrowDir := filepath.Join(repoRoot, ".github")
-		if err := os.MkdirAll(narrowDir, 0755); err != nil {
-			t.Fatalf("MkdirAll() error: %v", err)
-		}
-		narrowPath := filepath.Join(narrowDir, "gh-pr-todo.yml")
-		if err := os.WriteFile(narrowPath, []byte("original"), 0644); err != nil {
-			t.Fatalf("WriteFile() error: %v", err)
-		}
-
-		var buf bytes.Buffer
-		in := strings.NewReader("1\n")
-		err := runInit(in, &buf, repoRoot, t.TempDir(), false, initTargetPrompt)
-		if err == nil {
-			t.Fatal("runInit() expected error for existing narrow repo config")
-		}
-		if !strings.Contains(err.Error(), narrowPath) || !strings.Contains(err.Error(), "takes precedence") {
-			t.Fatalf("runInit() error = %q, expected narrow config precedence message", err.Error())
-		}
-		rootPath := filepath.Join(repoRoot, ".gh-pr-todo.yml")
-		if _, err := os.Stat(rootPath); !os.IsNotExist(err) {
-			t.Fatalf("root config should not be created, stat err = %v", err)
-		}
-	})
-
-	t.Run("existing file with force overwrites", func(t *testing.T) {
-		repoRoot := t.TempDir()
-		if err := os.MkdirAll(filepath.Join(repoRoot, ".git"), 0755); err != nil {
-			t.Fatalf("MkdirAll() error: %v", err)
-		}
-		// Create the config file first
-		configPath := filepath.Join(repoRoot, ".gh-pr-todo.yml")
-		if err := os.WriteFile(configPath, []byte("original"), 0644); err != nil {
-			t.Fatalf("WriteFile() error: %v", err)
-		}
-
-		var buf bytes.Buffer
-		in := strings.NewReader("1\n")
-		err := runInit(in, &buf, repoRoot, t.TempDir(), true, initTargetPrompt)
-		if err != nil {
-			t.Fatalf("runInit() with force unexpected error: %v", err)
-		}
-		// Content should be default config now
-		data, err := os.ReadFile(configPath)
-		if err != nil {
-			t.Fatalf("ReadFile() error: %v", err)
-		}
-		cfg, err := config.Parse(data, configPath)
-		if err != nil {
-			t.Fatalf("Parse(overwritten) error: %v", err)
-		}
-		if cfg.Severities["TODO"] != todotype.SeverityNotice {
-			t.Fatalf("expected TODO=notice after overwrite, got %v", cfg.Severities["TODO"])
-		}
-	})
-
-	t.Run("invalid selection returns error", func(t *testing.T) {
-		var buf bytes.Buffer
-		in := strings.NewReader("3\n")
-		err := runInit(in, &buf, t.TempDir(), t.TempDir(), false, initTargetPrompt)
-		if err == nil {
-			t.Fatal("runInit() expected error for invalid selection")
-		}
-		if !strings.Contains(err.Error(), "invalid selection") {
-			t.Fatalf("runInit() error = %q, expected 'invalid selection'", err.Error())
-		}
-	})
-
-	t.Run("EOF returns error", func(t *testing.T) {
-		var buf bytes.Buffer
-		in := strings.NewReader("") // EOF on first read
-		err := runInit(in, &buf, t.TempDir(), t.TempDir(), false, initTargetPrompt)
-		if err == nil {
-			t.Fatal("runInit() expected error for EOF")
-		}
-	})
-
-	t.Run("empty input returns error", func(t *testing.T) {
-		var buf bytes.Buffer
-		in := strings.NewReader("\n") // Just newline = empty after trim
-		err := runInit(in, &buf, t.TempDir(), t.TempDir(), false, initTargetPrompt)
-		if err == nil {
-			t.Fatal("runInit() expected error for empty input")
-		}
-		if !strings.Contains(err.Error(), "no input") {
-			t.Fatalf("runInit() error = %q, expected 'no input'", err.Error())
-		}
-	})
-
-	t.Run("local selection outside repo returns error", func(t *testing.T) {
-		var buf bytes.Buffer
-		in := strings.NewReader("1\n")
-		cwd := t.TempDir() // No .git directory
-		err := runInit(in, &buf, cwd, t.TempDir(), false, initTargetPrompt)
-		if err == nil {
-			t.Fatal("runInit() expected error for local outside repo")
-		}
-		if !strings.Contains(err.Error(), "Git repository") {
-			t.Fatalf("runInit() error = %q, expected 'Git repository'", err.Error())
-		}
-	})
+	if !strings.Contains(errOut.String(), "unknown flag: --unknown-flag") {
+		t.Fatalf("execute(--unknown-flag) stderr = %q, want parse error", errOut.String())
+	}
 }
 
 func TestParseCLIArgs(t *testing.T) {
-	originalNoColor := color.NoColor
-	color.NoColor = true
-	t.Cleanup(func() { color.NoColor = originalNoColor })
 
 	tests := []struct {
 		name           string

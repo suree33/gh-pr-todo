@@ -360,6 +360,35 @@ func TestParse(t *testing.T) {
 			t.Fatalf("Parse() error = %q, expected source path", err.Error())
 		}
 	})
+
+	t.Run("valid aliased top-level key is accepted", func(t *testing.T) {
+		data := []byte("severity:\n  error:\n    - &ign ignore\n*ign:\n  - NOTE\n")
+		cfg, err := Parse(data, "test.yml")
+		if err != nil {
+			t.Fatalf("Parse() unexpected error: %v", err)
+		}
+		if cfg.Severities["IGNORE"] != todotype.SeverityError {
+			t.Fatalf("expected IGNORE=error, got %v", cfg.Severities)
+		}
+		if !cfg.Ignored["NOTE"] {
+			t.Fatalf("expected NOTE ignored, got %v", cfg.Ignored)
+		}
+	})
+
+	t.Run("merged unknown key with control characters is rejected and escaped", func(t *testing.T) {
+		data := []byte("<<:\n  \"\\x1b[31mseverty\\x1b[0m\": true\n")
+		_, err := Parse(data, "remote:main:.gh-pr-todo.yml")
+		if err == nil {
+			t.Fatal("Parse() expected error for merged unknown key, got nil")
+		}
+		got := err.Error()
+		if strings.Contains(got, "\x1b") {
+			t.Fatalf("Parse() error contains raw ESC byte: %q", got)
+		}
+		if !strings.Contains(got, "unknown config key") {
+			t.Fatalf("Parse() error = %q, expected 'unknown config key'", got)
+		}
+	})
 }
 
 func TestDefaultConfigYAMLParsesToRuntimeDefaults(t *testing.T) {

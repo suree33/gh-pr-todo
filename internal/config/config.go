@@ -39,25 +39,9 @@ func Parse(data []byte, source string) (Config, error) {
 
 	var f File
 	if doc.Kind == yaml.DocumentNode && len(doc.Content) > 0 {
-		root := doc.Content[0]
-		if root.Kind == yaml.MappingNode {
-			for i := 0; i+1 < len(root.Content); i += 2 {
-				keyNode := root.Content[i]
-				if keyNode.Tag == "!!merge" {
-					continue
-				}
-				if keyNode.Kind != yaml.ScalarNode {
-					return Config{}, fmt.Errorf("%s: invalid non-string config key: allowed keys are severity, ignore", source)
-				}
-				if keyNode.Tag != "!!str" {
-					return Config{}, fmt.Errorf("%s: unknown config key %q: allowed keys are severity, ignore", source, keyNode.Value)
-				}
-				switch keyNode.Value {
-				case "severity", "ignore":
-				default:
-					return Config{}, fmt.Errorf("%s: unknown config key %q: allowed keys are severity, ignore", source, keyNode.Value)
-				}
-			}
+		root := derefAlias(doc.Content[0])
+		if err := validateTopLevelKeys(root, source, make(map[*yaml.Node]bool)); err != nil {
+			return Config{}, err
 		}
 
 		dec := yaml.NewDecoder(bytes.NewReader(data))
@@ -108,6 +92,55 @@ func Parse(data []byte, source string) (Config, error) {
 	}
 
 	return cfg, nil
+}
+
+func validateTopLevelKeys(mapping *yaml.Node, source string, seen map[*yaml.Node]bool) error {
+	if mapping == nil || mapping.Kind != yaml.MappingNode || seen[mapping] {
+		return nil
+	}
+	seen[mapping] = true
+
+	for i := 0; i+1 < len(mapping.Content); i += 2 {
+		keyNode := derefAlias(mapping.Content[i])
+		if keyNode.Tag == "!!merge" {
+			valNode := derefAlias(mapping.Content[i+1])
+			switch valNode.Kind {
+			case yaml.MappingNode:
+				if err := validateTopLevelKeys(valNode, source, seen); err != nil {
+					return err
+				}
+			case yaml.SequenceNode:
+				for _, elem := range valNode.Content {
+					elem = derefAlias(elem)
+					if elem.Kind == yaml.MappingNode {
+						if err := validateTopLevelKeys(elem, source, seen); err != nil {
+							return err
+						}
+					}
+				}
+			}
+			continue
+		}
+		if keyNode.Kind != yaml.ScalarNode {
+			return fmt.Errorf("%s: invalid non-string config key: allowed keys are severity, ignore", source)
+		}
+		if keyNode.Tag != "!!str" {
+			return fmt.Errorf("%s: unknown config key %q: allowed keys are severity, ignore", source, keyNode.Value)
+		}
+		switch keyNode.Value {
+		case "severity", "ignore":
+		default:
+			return fmt.Errorf("%s: unknown config key %q: allowed keys are severity, ignore", source, keyNode.Value)
+		}
+	}
+	return nil
+}
+
+func derefAlias(node *yaml.Node) *yaml.Node {
+	for node != nil && node.Kind == yaml.AliasNode && node.Alias != nil {
+		node = node.Alias
+	}
+	return node
 }
 
 // discoverRepoRoot walks up from cwd looking for a .git directory or file.

@@ -187,3 +187,26 @@ func TestCommandExecuteHelp(t *testing.T) {
 		t.Fatalf("usage = %q, expected init usage", usage.String())
 	}
 }
+
+func TestCommandExecuteUnexpectedArgument(t *testing.T) {
+	var out bytes.Buffer
+	var errOut bytes.Buffer
+	var usage bytes.Buffer
+	cmd := Command{Out: &out, ErrOut: &errOut, UsageOut: &usage}
+
+	if code := cmd.Execute([]string{"extra"}); code != 1 {
+		t.Fatalf("Execute() exit code = %d, want 1", code)
+	}
+	if out.Len() != 0 {
+		t.Fatalf("stdout = %q, want empty", out.String())
+	}
+	if usage.Len() != 0 {
+		t.Fatalf("usageOut = %q, want empty", usage.String())
+	}
+	if !strings.Contains(errOut.String(), "gh pr-todo init: unexpected argument") {
+		t.Fatalf("stderr = %q, expected unexpected argument error", errOut.String())
+	}
+	if !strings.Contains(errOut.String(), "gh pr-todo init [--repo | --global] [--force]") {
+		t.Fatalf("stderr = %q, expected init usage on stderr", errOut.String())
+	}
+}

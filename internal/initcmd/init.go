@@ -114,7 +114,7 @@ func (c Command) Execute(args []string) int {
 
 	if fs.NArg() > 0 {
 		fmt.Fprintln(c.errWriter(), "gh pr-todo init: unexpected argument")
-		PrintUsage(c.usageWriter(), fs)
+		PrintUsage(c.errWriter(), fs)
 		return 1
 	}
 

@@ -283,6 +283,8 @@ Schema:
   - `line`: 1-based line number in `path`
   - `comment`: Full matched comment text, including the comment marker
 
+`comment` is a JSON Unicode string. Source comments must be valid UTF-8 to round-trip byte-for-byte; invalid UTF-8 bytes are replaced with U+FFFD during JSON encoding. A byte-preserving representation can be added later as an additive schema field if needed.
+
 An empty result keeps the same shape:
 
 ```json

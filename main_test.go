@@ -291,7 +291,7 @@ func TestRunNameOnly(t *testing.T) {
 		fetcher := &stubFetcher{diffErr: errors.New("boom")}
 		var err error
 		out, stdout, stderr := captureAll(t, func() {
-			_, err = runNameOnly(fetcher, "", "", todotype.DefaultPolicy())
+			_, err = runNameOnly(fetcher, "", "", false, todotype.DefaultPolicy())
 		})
 		if err == nil || err.Error() != "boom" {
 			t.Fatalf("runNameOnly() error = %v, expected boom", err)
@@ -309,7 +309,7 @@ func TestRunNameOnly(t *testing.T) {
 		}
 		var err error
 		out, stdout, stderr := captureAll(t, func() {
-			_, err = runNameOnly(fetcher, "o/r", "1", todotype.DefaultPolicy())
+			_, err = runNameOnly(fetcher, "o/r", "1", false, todotype.DefaultPolicy())
 		})
 		if err != nil {
 			t.Fatalf("runNameOnly() unexpected error = %v", err)
@@ -327,7 +327,7 @@ func TestRunNameOnly(t *testing.T) {
 		fetcher := &stubFetcher{diff: "", files: map[string][]byte{}}
 		var err error
 		out, stdout, stderr := captureAll(t, func() {
-			_, err = runNameOnly(fetcher, "", "", todotype.DefaultPolicy())
+			_, err = runNameOnly(fetcher, "", "", false, todotype.DefaultPolicy())
 		})
 		if err != nil {
 			t.Fatalf("runNameOnly() unexpected error = %v", err)
@@ -482,7 +482,7 @@ func TestRunFunctionsEmitWorkflowCommands(t *testing.T) {
 	t.Run("runNameOnly stdout stays plain", func(t *testing.T) {
 		t.Setenv("GITHUB_ACTIONS", "true")
 		out, _, _ := captureAll(t, func() {
-			_, _ = runNameOnly(fetcher, "o/r", "1", todotype.DefaultPolicy())
+			_, _ = runNameOnly(fetcher, "o/r", "1", true, todotype.DefaultPolicy())
 		})
 		if strings.Contains(out, "::notice") || strings.Contains(out, "::warning") || strings.Contains(out, "::error") {
 			t.Fatalf("runNameOnly must not emit workflow commands; got %q", out)
@@ -610,7 +610,7 @@ index 0000000..1111111 100644
 			var result runResult
 			var gotErr error
 			_, _, _ = captureAll(t, func() {
-				result, gotErr = runNameOnly(tt.fetcher, "o/r", "1", todotype.DefaultPolicy())
+				result, gotErr = runNameOnly(tt.fetcher, "o/r", "1", false, todotype.DefaultPolicy())
 			})
 			if gotErr != nil {
 				t.Fatalf("runNameOnly() unexpected error = %v", gotErr)
@@ -667,7 +667,7 @@ func TestRunFunctionsReturnZeroOnError(t *testing.T) {
 		var result runResult
 		var gotErr error
 		_, _, _ = captureAll(t, func() {
-			result, gotErr = runNameOnly(fetcher, "", "", todotype.DefaultPolicy())
+			result, gotErr = runNameOnly(fetcher, "", "", false, todotype.DefaultPolicy())
 		})
 		if gotErr == nil {
 			t.Fatalf("runNameOnly() expected error, got nil")
@@ -1002,7 +1002,7 @@ func TestSeverityOverrideAffectsCIFailCount(t *testing.T) {
 
 		var nameOnlyResult runResult
 		nameOnlyOut, nameOnlyStdout, nameOnlyStderr := captureAll(t, func() {
-			nameOnlyResult, err = runNameOnly(fetcher, "o/r", "1", policy)
+			nameOnlyResult, err = runNameOnly(fetcher, "o/r", "1", false, policy)
 		})
 		if err != nil {
 			t.Fatalf("runNameOnly() unexpected error = %v", err)
@@ -1228,7 +1228,7 @@ func TestIgnoredTypesExcludeFromOutput(t *testing.T) {
 		// Both markers are in foo.go, so file should still appear
 		var err error
 		out, _, _ := captureAll(t, func() {
-			_, err = runNameOnly(mixedFetcher, "o/r", "1", ignoreNOTE)
+			_, err = runNameOnly(mixedFetcher, "o/r", "1", false, ignoreNOTE)
 		})
 		if err != nil {
 			t.Fatalf("runNameOnly() unexpected error: %v", err)
@@ -1368,7 +1368,7 @@ func TestIgnoredPathsExcludeFromOutput(t *testing.T) {
 	t.Run("--name-only excludes ignored paths", func(t *testing.T) {
 		var err error
 		out, _, _ := captureAll(t, func() {
-			_, err = runNameOnly(fetcher, "o/r", "1", policy)
+			_, err = runNameOnly(fetcher, "o/r", "1", false, policy)
 		})
 		if err != nil {
 			t.Fatalf("runNameOnly() unexpected error: %v", err)

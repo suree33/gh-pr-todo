@@ -89,7 +89,7 @@ func main() {
 	var result runResult
 	switch {
 	case opts.nameOnly:
-		result, err = runNameOnly(fetcher, opts.repo, opts.pr, policy)
+		result, err = runNameOnly(fetcher, opts.repo, opts.pr, gha, policy)
 	case opts.isCount:
 		result, err = runCount(fetcher, opts.repo, opts.pr, policy)
 	default:
@@ -434,7 +434,7 @@ func runMain(fetcher ghclient.PRFetcher, repo, pr string, groupBy types.GroupBy,
 	}
 
 	fmt.Fprintf(color.Output, output.Bold("\nFound %d TODO-style comment(s)\n\n"), len(todos))
-	output.PrintTODOs(todos, groupBy)
+	output.PrintTODOs(todos, groupBy, gha)
 	if gha {
 		output.PrintWorkflowCommands(todos, policy)
 	}
@@ -451,12 +451,12 @@ func runCount(fetcher ghclient.PRFetcher, repo, pr string, policy todotype.Polic
 	return newRunResult(todos, policy), nil
 }
 
-func runNameOnly(fetcher ghclient.PRFetcher, repo, pr string, policy todotype.Policy) (runResult, error) {
+func runNameOnly(fetcher ghclient.PRFetcher, repo, pr string, gha bool, policy todotype.Policy) (runResult, error) {
 	todos, err := ghclient.CollectTODOs(fetcher, repo, pr, policy.Types())
 	if err != nil {
 		return runResult{}, err
 	}
 	todos = policy.FilterExcludedPaths(todos)
-	output.PrintFileNames(todos)
+	output.PrintFileNames(todos, gha)
 	return newRunResult(todos, policy), nil
 }

@@ -474,6 +474,7 @@ func runJSON(fetcher ghclient.PRFetcher, repo, pr string, policy todotype.Policy
 	if err != nil {
 		return runResult{}, err
 	}
+	todos = policy.FilterExcludedPaths(todos)
 	if err := output.WriteJSON(color.Output, todos, policy); err != nil {
 		return runResult{}, fmt.Errorf("writing JSON output: %w", err)
 	}

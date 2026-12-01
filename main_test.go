@@ -1575,6 +1575,36 @@ func TestIgnoredPathsExcludeFromOutput(t *testing.T) {
 		}
 	})
 
+	t.Run("--json excludes ignored paths from count and todos", func(t *testing.T) {
+		var result runResult
+		var err error
+		out, _, _ := captureAll(t, func() {
+			result, err = runJSON(fetcher, "o/r", "1", policy)
+		})
+		if err != nil {
+			t.Fatalf("runJSON() unexpected error: %v", err)
+		}
+		want := `{
+  "count": 1,
+  "todos": [
+    {
+      "type": "TODO",
+      "severity": "notice",
+      "path": "foo.go",
+      "line": 2,
+      "comment": "// TODO: keep this one"
+    }
+  ]
+}
+`
+		if out != want {
+			t.Fatalf("runJSON() output mismatch\n--- want ---\n%s\n--- got ---\n%s", want, out)
+		}
+		if result.totalCount != 1 || result.ciFailingCount != 0 {
+			t.Fatalf("counts = (%d total, %d CI-failing), want (1, 0)", result.totalCount, result.ciFailingCount)
+		}
+	})
+
 	t.Run("workflow annotations exclude ignored paths", func(t *testing.T) {
 		var err error
 		out, _, _ := captureAll(t, func() {

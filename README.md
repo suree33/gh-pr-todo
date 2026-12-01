@@ -316,7 +316,7 @@ gh pr-todo 123 --json
 
 Schema:
 
-- `count`: Number of detected TODO-style comments after applying the resolved ignore and severity policy
+- `count`: Number of detected TODO-style comments after applying the resolved ignore, severity, and path-exclusion policy
 - `todos`: Findings in scan order
   - `type`: Marker type such as `TODO` or `FIXME`
   - `severity`: Resolved annotation severity (`notice`, `warning`, or `error`)

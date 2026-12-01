@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 
 	"github.com/Suree33/gh-pr-todo/internal"
 	"github.com/Suree33/gh-pr-todo/internal/config"
@@ -45,10 +46,32 @@ type PRFetcher interface {
 	FetchChangedFileContents(repo, pr, diffOutput string, todoTypes []string) (map[string][]byte, error)
 }
 
-type Client struct{}
+type Client struct {
+	restClientsMu sync.Mutex
+	restClients   map[string]restClient
+}
 
 func NewClient() *Client {
-	return &Client{}
+	return &Client{restClients: make(map[string]restClient)}
+}
+
+func (c *Client) restClientForHost(host string) (restClient, error) {
+	c.restClientsMu.Lock()
+	defer c.restClientsMu.Unlock()
+
+	if c.restClients == nil {
+		c.restClients = make(map[string]restClient)
+	}
+	if client, ok := c.restClients[host]; ok {
+		return client, nil
+	}
+
+	client, err := newRESTClient(host)
+	if err != nil {
+		return nil, err
+	}
+	c.restClients[host] = client
+	return client, nil
 }
 
 type prMeta struct {
@@ -143,7 +166,7 @@ func isRESTNotFound(err error) bool {
 // Returns (nil, false, nil) when the file is not found (404).
 func (c *Client) FetchFileAtRef(repo, path, ref string) ([]byte, bool, error) {
 	host, _ := splitHostRepo(repo)
-	client, err := newRESTClient(host)
+	client, err := c.restClientForHost(host)
 	if err != nil {
 		return nil, false, fmt.Errorf("fetching %s from %s at %s: %w", path, repo, ref, err)
 	}
@@ -252,7 +275,7 @@ func (c *Client) FetchChangedFileContents(repo, pr, diffOutput string, todoTypes
 		return files, nil
 	}
 
-	client, err := newRESTClient(host)
+	client, err := c.restClientForHost(host)
 	if err != nil {
 		return files, fmt.Errorf("creating GitHub REST client: %w", err)
 	}

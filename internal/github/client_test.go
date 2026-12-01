@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Suree33/gh-pr-todo/internal/config"
 	"github.com/Suree33/gh-pr-todo/internal/todotype"
 	"github.com/Suree33/gh-pr-todo/pkg/types"
 	"github.com/cli/go-gh/v2/pkg/api"
@@ -439,6 +440,78 @@ func TestFetchFileAtRef(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestRemoteScanReusesOneRESTClient(t *testing.T) {
+	var ghCalls [][]string
+	withGhExec(t, func(args ...string) (bytes.Buffer, bytes.Buffer, error) {
+		ghCalls = append(ghCalls, append([]string(nil), args...))
+		switch {
+		case args[0] == "repo" && args[1] == "view":
+			return *bytes.NewBufferString(`{"defaultBranchRef":{"name":"main"},"nameWithOwner":"owner/repo"}`), bytes.Buffer{}, nil
+		case args[0] == "pr" && args[1] == "view":
+			return *bytes.NewBufferString(`{"baseRefName":"main","headRefOid":"abc123","headRepository":{"nameWithOwner":"owner/repo"}}`), bytes.Buffer{}, nil
+		case args[0] == "pr" && args[1] == "diff":
+			return *bytes.NewBufferString(sampleDiff), bytes.Buffer{}, nil
+		default:
+			return bytes.Buffer{}, bytes.Buffer{}, fmt.Errorf("unexpected ghExec call: %v", args)
+		}
+	})
+
+	factoryCalls := 0
+	client := &fakeRESTClient{handler: func(method, path string) (*http.Response, error) {
+		if method != http.MethodGet {
+			t.Errorf("REST method = %q, expected %q", method, http.MethodGet)
+		}
+		if path == "repos/owner/repo/contents/foo.go?ref=abc123" {
+			response, _ := newRESTResponse([]byte("package foo\n// TODO: add bar\n"))
+			return response, nil
+		}
+		return nil, restHTTPError(http.StatusNotFound, "Not Found")
+	}}
+	withRESTClientFactory(t, func(string) (restClient, error) {
+		factoryCalls++
+		return client, nil
+	})
+
+	scanClient := NewClient()
+	cfg, err := config.LoadRemote(scanClient, "owner/repo", "42")
+	if err != nil {
+		t.Fatalf("LoadRemote() unexpected error: %v", err)
+	}
+	if cfg.Found {
+		t.Fatal("LoadRemote() Found = true, expected false")
+	}
+	todos, err := CollectTODOs(scanClient, "owner/repo", "42", defaultTypes)
+	if err != nil {
+		t.Fatalf("CollectTODOs() unexpected error: %v", err)
+	}
+	if len(todos) != 1 {
+		t.Fatalf("CollectTODOs() returned %d TODOs, expected 1", len(todos))
+	}
+
+	if len(ghCalls) != 4 {
+		t.Fatalf("gh subprocess count = %d, expected 4: %v", len(ghCalls), ghCalls)
+	}
+	if factoryCalls != 1 {
+		t.Fatalf("REST client factory count = %d, expected 1", factoryCalls)
+	}
+	requests := client.requestsSnapshot()
+	wantPaths := []string{
+		"repos/owner/repo/contents/.github/gh-pr-todo.yml?ref=abc123",
+		"repos/owner/repo/contents/.gh-pr-todo.yml?ref=abc123",
+		"repos/owner/repo/contents/.github/gh-pr-todo.yml?ref=main",
+		"repos/owner/repo/contents/.gh-pr-todo.yml?ref=main",
+		"repos/owner/repo/contents/foo.go?ref=abc123",
+	}
+	if len(requests) != len(wantPaths) {
+		t.Fatalf("REST request count = %d, expected %d: %v", len(requests), len(wantPaths), requests)
+	}
+	for i, want := range wantPaths {
+		if requests[i].path != want {
+			t.Fatalf("REST request %d path = %q, expected %q", i, requests[i].path, want)
+		}
+	}
 }
 
 const sampleDiff = `diff --git a/foo.go b/foo.go

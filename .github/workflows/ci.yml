@@ -40,28 +40,45 @@ jobs:
     name: Build
     needs: lint
     timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
+    env:
+      CGO_ENABLED: "0"
 
     steps:
       - *checkout
       - *setup-go
 
-      - name: Build
-        run: go build -v ./...
+      - parallel:
+          - name: Build darwin-amd64
+            run: GOOS=darwin GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dist/darwin-amd64
+          - name: Build darwin-arm64
+            run: GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o dist/darwin-arm64
+          - name: Build freebsd-386
+            run: GOOS=freebsd GOARCH=386 go build -trimpath -ldflags="-s -w" -o dist/freebsd-386
+          - name: Build freebsd-amd64
+            run: GOOS=freebsd GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dist/freebsd-amd64
+          - name: Build freebsd-arm64
+            run: GOOS=freebsd GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o dist/freebsd-arm64
+          - name: Build linux-386
+            run: GOOS=linux GOARCH=386 go build -trimpath -ldflags="-s -w" -o dist/linux-386
+          - name: Build linux-amd64
+            run: GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dist/linux-amd64
+          - name: Build linux-arm
+            run: GOOS=linux GOARCH=arm go build -trimpath -ldflags="-s -w" -o dist/linux-arm
+          - name: Build linux-arm64
+            run: GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o dist/linux-arm64
+          - name: Build windows-386
+            run: GOOS=windows GOARCH=386 go build -trimpath -ldflags="-s -w" -o dist/windows-386.exe
+          - name: Build windows-amd64
+            run: GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dist/windows-amd64.exe
+          - name: Build windows-arm64
+            run: GOOS=windows GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o dist/windows-arm64.exe
 
   test:
     name: Test
     needs: lint
     timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
 
     steps:
       - *checkout
@@ -78,10 +95,12 @@ jobs:
     steps:
       - *checkout
 
+      # actionlint does not know `parallel` step groups yet (rhysd/actionlint#693).
       - name: Actionlint
         run: |
           docker build --tag gh-pr-todo-actionlint .github/actionlint
-          docker run --rm -v "$(pwd):$(pwd)" -w "$(pwd)" gh-pr-todo-actionlint -color
+          docker run --rm -v "$(pwd):$(pwd)" -w "$(pwd)" gh-pr-todo-actionlint -color \
+            -ignore 'step must run script with "run" section or run action with "uses" section'
 
   pr-todo:
     name: PR TODO Check

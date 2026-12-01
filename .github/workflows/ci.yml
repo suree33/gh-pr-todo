@@ -48,7 +48,6 @@ jobs:
       - *checkout
       - *setup-go
 
-      # Same platforms and flags as cli/gh-extension-precompile@v2 (release.yml).
       - parallel:
           - name: Build darwin-amd64
             run: GOOS=darwin GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dist/darwin-amd64

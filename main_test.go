@@ -339,6 +339,98 @@ func TestRunNameOnly(t *testing.T) {
 	})
 }
 
+func TestRunJSON(t *testing.T) {
+	t.Run("fetch error returned without output", func(t *testing.T) {
+		fetcher := &stubFetcher{diffErr: errors.New("boom")}
+		var err error
+		out, stdout, stderr := captureAll(t, func() {
+			_, err = runJSON(fetcher, "", "", todotype.DefaultPolicy())
+		})
+		if err == nil || err.Error() != "boom" {
+			t.Fatalf("runJSON() error = %v, expected boom", err)
+		}
+		assertSilentChannels(t, "runJSON()", stdout, stderr)
+		if out != "" {
+			t.Fatalf("runJSON() unexpected color.Output = %q", out)
+		}
+	})
+
+	t.Run("prints fixed JSON schema", func(t *testing.T) {
+		fetcher := &stubFetcher{
+			diff:  sampleDiff,
+			files: map[string][]byte{"foo.go": []byte("package foo\n// TODO: add bar\n")},
+		}
+		var result runResult
+		var err error
+		out, stdout, stderr := captureAll(t, func() {
+			result, err = runJSON(fetcher, "o/r", "1", todotype.DefaultPolicy())
+		})
+		if err != nil {
+			t.Fatalf("runJSON() unexpected error = %v", err)
+		}
+		assertSilentChannels(t, "runJSON()", stdout, stderr)
+
+		want := `{
+  "count": 1,
+  "todos": [
+    {
+      "type": "TODO",
+      "severity": "notice",
+      "path": "foo.go",
+      "line": 2,
+      "comment": "// TODO: add bar"
+    }
+  ]
+}
+`
+		if out != want {
+			t.Fatalf("runJSON() output mismatch\n--- want ---\n%s\n--- got ---\n%s", want, out)
+		}
+		if result.totalCount != 1 || result.ciFailingCount != 0 {
+			t.Fatalf("runJSON() result = %+v, expected totalCount=1 ciFailingCount=0", result)
+		}
+		if fetcher.gotRepo != "o/r" || fetcher.gotPR != "1" {
+			t.Fatalf("fetcher received repo=%q pr=%q, expected o/r and 1", fetcher.gotRepo, fetcher.gotPR)
+		}
+	})
+
+	t.Run("empty result uses empty array", func(t *testing.T) {
+		fetcher := &stubFetcher{diff: "", files: map[string][]byte{}}
+		var err error
+		out, _, _ := captureAll(t, func() {
+			_, err = runJSON(fetcher, "", "", todotype.DefaultPolicy())
+		})
+		if err != nil {
+			t.Fatalf("runJSON() unexpected error = %v", err)
+		}
+		want := "{\n  \"count\": 0,\n  \"todos\": []\n}\n"
+		if out != want {
+			t.Fatalf("runJSON() empty output = %q, want %q", out, want)
+		}
+	})
+
+	t.Run("GitHub Actions does not emit annotations or human output", func(t *testing.T) {
+		t.Setenv("GITHUB_ACTIONS", "true")
+		fetcher := &stubFetcher{
+			diff:  sampleDiff,
+			files: map[string][]byte{"foo.go": []byte("package foo\n// TODO: add bar\n")},
+		}
+		var err error
+		out, _, _ := captureAll(t, func() {
+			_, err = runJSON(fetcher, "o/r", "1", todotype.DefaultPolicy())
+		})
+		if err != nil {
+			t.Fatalf("runJSON() unexpected error = %v", err)
+		}
+		if strings.Contains(out, "::notice") || strings.Contains(out, "::warning") || strings.Contains(out, "::error") {
+			t.Fatalf("runJSON() emitted workflow command: %q", out)
+		}
+		if strings.Contains(out, "Fetching PR diff") || strings.Contains(out, "Found 1 TODO-style comment") {
+			t.Fatalf("runJSON() emitted human-readable output: %q", out)
+		}
+	})
+}
+
 func TestIsCI(t *testing.T) {
 	tests := []struct {
 		name  string
@@ -488,6 +580,19 @@ func TestRunFunctionsEmitWorkflowCommands(t *testing.T) {
 			t.Fatalf("runNameOnly must not emit workflow commands; got %q", out)
 		}
 	})
+
+	t.Run("runJSON stdout stays machine-readable", func(t *testing.T) {
+		t.Setenv("GITHUB_ACTIONS", "true")
+		out, _, _ := captureAll(t, func() {
+			_, _ = runJSON(fetcher, "o/r", "1", todotype.DefaultPolicy())
+		})
+		if strings.Contains(out, "::notice") || strings.Contains(out, "::warning") || strings.Contains(out, "::error") {
+			t.Fatalf("runJSON must not emit workflow commands; got %q", out)
+		}
+		if !strings.Contains(out, `"count": 1`) {
+			t.Fatalf("runJSON output = %q, expected JSON count", out)
+		}
+	})
 }
 
 func TestExitCode(t *testing.T) {
@@ -622,6 +727,23 @@ index 0000000..1111111 100644
 				t.Fatalf("runNameOnly() ciFailingCount = %d, expected %d", result.ciFailingCount, tt.wantCIFailing)
 			}
 		})
+
+		t.Run("runJSON/"+tt.name, func(t *testing.T) {
+			var result runResult
+			var gotErr error
+			_, _, _ = captureAll(t, func() {
+				result, gotErr = runJSON(tt.fetcher, "o/r", "1", todotype.DefaultPolicy())
+			})
+			if gotErr != nil {
+				t.Fatalf("runJSON() unexpected error = %v", gotErr)
+			}
+			if result.totalCount != tt.wantTotal {
+				t.Fatalf("runJSON() totalCount = %d, expected %d (ciFailingCount=%d)", result.totalCount, tt.wantTotal, result.ciFailingCount)
+			}
+			if result.ciFailingCount != tt.wantCIFailing {
+				t.Fatalf("runJSON() ciFailingCount = %d, expected %d", result.ciFailingCount, tt.wantCIFailing)
+			}
+		})
 	}
 }
 
@@ -674,6 +796,40 @@ func TestRunFunctionsReturnZeroOnError(t *testing.T) {
 		}
 		checkZero(t, "runNameOnly()", result)
 	})
+
+	t.Run("runJSON", func(t *testing.T) {
+		fetcher := &stubFetcher{diffErr: errors.New("boom")}
+		var result runResult
+		var gotErr error
+		_, _, _ = captureAll(t, func() {
+			result, gotErr = runJSON(fetcher, "", "", todotype.DefaultPolicy())
+		})
+		if gotErr == nil {
+			t.Fatalf("runJSON() expected error, got nil")
+		}
+		checkZero(t, "runJSON()", result)
+	})
+}
+
+func TestSelectOutputMode(t *testing.T) {
+	tests := []struct {
+		name string
+		opts cliOptions
+		want outputMode
+	}{
+		{name: "default", opts: cliOptions{}, want: outputModeDefault},
+		{name: "json", opts: cliOptions{isJSON: true}, want: outputModeJSON},
+		{name: "count beats json", opts: cliOptions{isJSON: true, isCount: true}, want: outputModeCount},
+		{name: "name-only beats count and json", opts: cliOptions{isJSON: true, isCount: true, nameOnly: true}, want: outputModeNameOnly},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := selectOutputMode(tt.opts); got != tt.want {
+				t.Fatalf("selectOutputMode() = %v, want %v", got, tt.want)
+			}
+		})
+	}
 }
 
 func TestPrintUsage(t *testing.T) {
@@ -685,13 +841,14 @@ func TestPrintUsage(t *testing.T) {
 		repo     string
 		nameOnly bool
 		isCount  bool
+		isJSON   bool
 		isHelp   bool
 		noCIFail bool
 		groupBy  = types.GroupByNone
 		sevFlag  = newSeverityFlag()
 		ignFlag  = newIgnoreFlag()
 	)
-	registerFlags(pflag.CommandLine, &repo, &nameOnly, &isCount, &isHelp, &noCIFail, &groupBy, sevFlag, ignFlag, newIgnorePathFlag())
+	registerFlags(pflag.CommandLine, &repo, &nameOnly, &isCount, &isJSON, &isHelp, &noCIFail, &groupBy, sevFlag, ignFlag, newIgnorePathFlag())
 
 	var out string
 	stdout := captureStdout(t, func() {
@@ -720,6 +877,8 @@ func TestPrintUsage(t *testing.T) {
 		"--name-only",
 		"Display only the number of TODO-style comments",
 		"--count",
+		"Display machine-readable JSON output",
+		"--json",
 		"--help",
 		"--group-by",
 		"--severity",
@@ -732,7 +891,7 @@ func TestPrintUsage(t *testing.T) {
 		"By default, no built-in",
 		"keyword maps to error-level",
 		"OUTPUT MODES",
-		"If --name-only and --count are both specified, --name-only takes precedence.",
+		"--count takes precedence over --json",
 		"SEVERITY OVERRIDES",
 		"LEVEL=TYPE[,TYPE...]",
 		"workflow annotation levels and CI exits",
@@ -1238,6 +1397,26 @@ func TestIgnoredTypesExcludeFromOutput(t *testing.T) {
 		}
 	})
 
+	t.Run("--json excludes ignored NOTE", func(t *testing.T) {
+		var result runResult
+		var err error
+		out, _, _ := captureAll(t, func() {
+			result, err = runJSON(mixedFetcher, "o/r", "1", ignoreNOTE)
+		})
+		if err != nil {
+			t.Fatalf("runJSON() unexpected error: %v", err)
+		}
+		if strings.Contains(out, "NOTE") {
+			t.Fatalf("JSON output should not contain NOTE when ignored: %q", out)
+		}
+		if !strings.Contains(out, `"count": 1`) || !strings.Contains(out, `"type": "TODO"`) {
+			t.Fatalf("JSON output should contain one TODO: %q", out)
+		}
+		if result.totalCount != 1 {
+			t.Fatalf("totalCount = %d, want 1", result.totalCount)
+		}
+	})
+
 	t.Run("group-by type excludes ignored NOTE", func(t *testing.T) {
 		var result runResult
 		var err error
@@ -1393,6 +1572,36 @@ func TestIgnoredPathsExcludeFromOutput(t *testing.T) {
 			if strings.Contains(out, unwanted) {
 				t.Fatalf("grouped output should not contain %q: %q", unwanted, out)
 			}
+		}
+	})
+
+	t.Run("--json excludes ignored paths from count and todos", func(t *testing.T) {
+		var result runResult
+		var err error
+		out, _, _ := captureAll(t, func() {
+			result, err = runJSON(fetcher, "o/r", "1", policy)
+		})
+		if err != nil {
+			t.Fatalf("runJSON() unexpected error: %v", err)
+		}
+		want := `{
+  "count": 1,
+  "todos": [
+    {
+      "type": "TODO",
+      "severity": "notice",
+      "path": "foo.go",
+      "line": 2,
+      "comment": "// TODO: keep this one"
+    }
+  ]
+}
+`
+		if out != want {
+			t.Fatalf("runJSON() output mismatch\n--- want ---\n%s\n--- got ---\n%s", want, out)
+		}
+		if result.totalCount != 1 || result.ciFailingCount != 0 {
+			t.Fatalf("counts = (%d total, %d CI-failing), want (1, 0)", result.totalCount, result.ciFailingCount)
 		}
 	})
 
@@ -1875,6 +2084,7 @@ func TestParseCLIArgs(t *testing.T) {
 		wantRepo       string
 		wantPR         string
 		wantCount      bool
+		wantJSON       bool
 	}{
 		{
 			name:         "explicit --help writes usage to stdout",
@@ -1975,6 +2185,16 @@ func TestParseCLIArgs(t *testing.T) {
 			wantCount:    true,
 		},
 		{
+			name:         "valid --json parses cleanly",
+			args:         []string{"--json", "123"},
+			wantCode:     0,
+			wantDone:     false,
+			wantOutEmpty: true,
+			wantErrEmpty: true,
+			wantPR:       "123",
+			wantJSON:     true,
+		},
+		{
 			name:         "valid no arguments parses cleanly",
 			args:         nil,
 			wantCode:     0,
@@ -2020,6 +2240,9 @@ func TestParseCLIArgs(t *testing.T) {
 				}
 				if opts.isCount != tt.wantCount {
 					t.Fatalf("opts.isCount = %v, want %v", opts.isCount, tt.wantCount)
+				}
+				if opts.isJSON != tt.wantJSON {
+					t.Fatalf("opts.isJSON = %v, want %v", opts.isJSON, tt.wantJSON)
 				}
 			}
 		})

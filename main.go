@@ -20,10 +20,11 @@ import (
 	"github.com/spf13/pflag"
 )
 
-func registerFlags(fs *pflag.FlagSet, repo *string, nameOnly, isCount, isHelp, noCIFail *bool, groupBy *types.GroupBy, sevFlag *severityFlag, ignoreFlag *ignoreFlag, ignorePathFlag *ignorePathFlag) {
+func registerFlags(fs *pflag.FlagSet, repo *string, nameOnly, isCount, isJSON, isHelp, noCIFail *bool, groupBy *types.GroupBy, sevFlag *severityFlag, ignoreFlag *ignoreFlag, ignorePathFlag *ignorePathFlag) {
 	fs.StringVarP(repo, "repo", "R", "", "Select another repository using the [HOST/]OWNER/REPO format; requires a PR number, URL, or branch argument")
 	fs.BoolVar(nameOnly, "name-only", false, "Display only names of the files containing TODO-style comments; takes precedence over --count")
 	fs.BoolVarP(isCount, "count", "c", false, "Display only the number of TODO-style comments")
+	fs.BoolVar(isJSON, "json", false, "Display machine-readable JSON output")
 	fs.BoolVarP(isHelp, "help", "h", false, "Display help information")
 	fs.BoolVar(noCIFail, "no-ci-fail", false, "Disable non-zero exit when error-level TODOs are found in CI")
 	fs.Var(groupBy, "group-by", "Group TODO-style comments by: \"file\" or \"type\"")
@@ -87,10 +88,12 @@ func main() {
 
 	gha := isGitHubActions()
 	var result runResult
-	switch {
-	case opts.nameOnly:
+	switch selectOutputMode(opts) {
+	case outputModeJSON:
+		result, err = runJSON(fetcher, opts.repo, opts.pr, policy)
+	case outputModeNameOnly:
 		result, err = runNameOnly(fetcher, opts.repo, opts.pr, gha, policy)
-	case opts.isCount:
+	case outputModeCount:
 		result, err = runCount(fetcher, opts.repo, opts.pr, policy)
 	default:
 		result, err = runMain(fetcher, opts.repo, opts.pr, opts.groupBy, gha, policy)
@@ -101,11 +104,34 @@ func main() {
 	os.Exit(exitCode(err, result.ciFailingCount, isCI(), opts.noCIFail))
 }
 
+type outputMode int
+
+const (
+	outputModeDefault outputMode = iota
+	outputModeJSON
+	outputModeNameOnly
+	outputModeCount
+)
+
+func selectOutputMode(opts cliOptions) outputMode {
+	switch {
+	case opts.nameOnly:
+		return outputModeNameOnly
+	case opts.isCount:
+		return outputModeCount
+	case opts.isJSON:
+		return outputModeJSON
+	default:
+		return outputModeDefault
+	}
+}
+
 type cliOptions struct {
 	repo        string
 	pr          string
 	nameOnly    bool
 	isCount     bool
+	isJSON      bool
 	noCIFail    bool
 	groupBy     types.GroupBy
 	sevFlag     *severityFlag
@@ -126,7 +152,7 @@ func parseCLIArgs(args []string, out, errOut io.Writer) (cliOptions, int, bool) 
 		ignPathFlag: newIgnorePathFlag(),
 	}
 	var isHelp bool
-	registerFlags(fs, &opts.repo, &opts.nameOnly, &opts.isCount, &isHelp, &opts.noCIFail, &opts.groupBy, opts.sevFlag, opts.ignFlag, opts.ignPathFlag)
+	registerFlags(fs, &opts.repo, &opts.nameOnly, &opts.isCount, &opts.isJSON, &isHelp, &opts.noCIFail, &opts.groupBy, opts.sevFlag, opts.ignFlag, opts.ignPathFlag)
 
 	if err := fs.Parse(args); err != nil {
 		fmt.Fprintln(errOut, err)
@@ -351,9 +377,11 @@ func printUsageTo(w io.Writer, fs *pflag.FlagSet) {
 	fmt.Fprintf(w, "  %s\n", "                 Use --no-ci-fail to disable even if error-level types exist.")
 	fmt.Fprintf(w, "  %s\n", "GITHUB_ACTIONS   When truthy, emits GitHub Actions workflow annotations.")
 	fmt.Fprintf(w, "  %s\n", "                 Implies CI=true; --no-ci-fail suppresses error-level exits.")
-	fmt.Fprintf(w, "  %s\n\n", "                 Only emitted in the default mode; --count and --name-only stay machine-readable.")
+	fmt.Fprintf(w, "  %s\n\n", "                 Only emitted in the default mode; --count, --name-only, and --json stay machine-readable.")
 	fmt.Fprintf(w, "%s\n", output.Bold("OUTPUT MODES"))
-	fmt.Fprintf(w, "  %s\n\n", "If --name-only and --count are both specified, --name-only takes precedence.")
+	fmt.Fprintf(w, "  %s\n", "If multiple machine-readable flags are specified, --name-only takes precedence")
+	fmt.Fprintf(w, "  %s\n", "over --count, and --count takes precedence over --json. --group-by only applies")
+	fmt.Fprintf(w, "  %s\n\n", "to the default human-readable output.")
 	fmt.Fprintf(w, "%s\n", output.Bold("SEVERITY OVERRIDES"))
 	fmt.Fprintf(w, "  %s\n", "Use --severity LEVEL=TYPE[,TYPE...] to override severities.")
 	fmt.Fprintf(w, "  %s\n", "Affects workflow annotation levels and CI exits for error-level types.")
@@ -361,7 +389,7 @@ func printUsageTo(w io.Writer, fs *pflag.FlagSet) {
 	fmt.Fprintf(w, "%s\n", output.Bold("IGNORE TYPES"))
 	fmt.Fprintf(w, "  %s\n", "Use --ignore TYPE[,TYPE...] to exclude marker types from detection.")
 	fmt.Fprintf(w, "  %s\n", "Ignored types are not parsed or reported in any mode (default output,")
-	fmt.Fprintf(w, "  %s\n", "--count, --name-only, --group-by, annotations, CI failure counts).")
+	fmt.Fprintf(w, "  %s\n", "--count, --name-only, --json, --group-by, annotations, CI failure counts).")
 	fmt.Fprintf(w, "  %s\n\n", "Example: --ignore NOTE,HACK")
 	fmt.Fprintf(w, "%s\n", output.Bold("IGNORE PATHS"))
 	fmt.Fprintf(w, "  %s\n", "Use --ignore-path PATTERN to exclude files matching a repository-relative glob.")
@@ -437,6 +465,18 @@ func runMain(fetcher ghclient.PRFetcher, repo, pr string, groupBy types.GroupBy,
 	output.PrintTODOs(todos, groupBy, gha)
 	if gha {
 		output.PrintWorkflowCommands(todos, policy)
+	}
+	return newRunResult(todos, policy), nil
+}
+
+func runJSON(fetcher ghclient.PRFetcher, repo, pr string, policy todotype.Policy) (runResult, error) {
+	todos, err := ghclient.CollectTODOs(fetcher, repo, pr, policy.Types())
+	if err != nil {
+		return runResult{}, err
+	}
+	todos = policy.FilterExcludedPaths(todos)
+	if err := output.WriteJSON(color.Output, todos, policy); err != nil {
+		return runResult{}, fmt.Errorf("writing JSON output: %w", err)
 	}
 	return newRunResult(todos, policy), nil
 }

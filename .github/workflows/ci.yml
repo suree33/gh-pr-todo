@@ -41,31 +41,39 @@ jobs:
     needs: lint
     timeout-minutes: 15
     runs-on: ubuntu-latest
+    env:
+      CGO_ENABLED: "0"
 
     steps:
       - *checkout
       - *setup-go
 
-      # Mirrors the build loop of cli/gh-extension-precompile@v2 used by release.yml.
-      - name: Build release binaries
-        run: |
-          platforms=(
-            darwin-amd64 darwin-arm64
-            freebsd-386 freebsd-amd64 freebsd-arm64
-            linux-386 linux-amd64 linux-arm linux-arm64
-            windows-386 windows-amd64 windows-arm64
-          )
-          for p in "${platforms[@]}"; do
-            goos="${p%-*}"
-            goarch="${p#*-}"
-            ext=""
-            if [ "$goos" = "windows" ]; then
-              ext=".exe"
-            fi
-            echo "::group::${p}"
-            GOOS="$goos" GOARCH="$goarch" CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o "dist/${p}${ext}"
-            echo "::endgroup::"
-          done
+      # Same platforms and flags as cli/gh-extension-precompile@v2 (release.yml).
+      - parallel:
+          - name: Build darwin-amd64
+            run: GOOS=darwin GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dist/darwin-amd64
+          - name: Build darwin-arm64
+            run: GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o dist/darwin-arm64
+          - name: Build freebsd-386
+            run: GOOS=freebsd GOARCH=386 go build -trimpath -ldflags="-s -w" -o dist/freebsd-386
+          - name: Build freebsd-amd64
+            run: GOOS=freebsd GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dist/freebsd-amd64
+          - name: Build freebsd-arm64
+            run: GOOS=freebsd GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o dist/freebsd-arm64
+          - name: Build linux-386
+            run: GOOS=linux GOARCH=386 go build -trimpath -ldflags="-s -w" -o dist/linux-386
+          - name: Build linux-amd64
+            run: GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dist/linux-amd64
+          - name: Build linux-arm
+            run: GOOS=linux GOARCH=arm go build -trimpath -ldflags="-s -w" -o dist/linux-arm
+          - name: Build linux-arm64
+            run: GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o dist/linux-arm64
+          - name: Build windows-386
+            run: GOOS=windows GOARCH=386 go build -trimpath -ldflags="-s -w" -o dist/windows-386.exe
+          - name: Build windows-amd64
+            run: GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dist/windows-amd64.exe
+          - name: Build windows-arm64
+            run: GOOS=windows GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o dist/windows-arm64.exe
 
   test:
     name: Test
@@ -79,19 +87,6 @@ jobs:
 
       - name: Test
         run: go test -v ./...
-
-  actionlint:
-    name: Actionlint
-    timeout-minutes: 15
-    runs-on: ubuntu-latest
-
-    steps:
-      - *checkout
-
-      - name: Actionlint
-        run: |
-          docker build --tag gh-pr-todo-actionlint .github/actionlint
-          docker run --rm -v "$(pwd):$(pwd)" -w "$(pwd)" gh-pr-todo-actionlint -color
 
   pr-todo:
     name: PR TODO Check

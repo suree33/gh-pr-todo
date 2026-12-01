@@ -12,21 +12,45 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/Suree33/gh-pr-todo/internal/pathfilter"
 	"github.com/Suree33/gh-pr-todo/internal/todotype"
 	"gopkg.in/yaml.v3"
 )
 
-// Config holds parsed severity overrides and ignored types from configuration files.
+// Config holds parsed severity overrides, ignored types, and ignored paths from configuration files.
 type Config struct {
-	Severities map[string]todotype.Severity
-	Ignored    map[string]bool
-	Found      bool // true if at least one config file was found and parsed
+	Severities  map[string]todotype.Severity
+	Ignored     map[string]bool
+	IgnorePaths []string
+	Found       bool // true if at least one config file was found and parsed
 }
 
 // File represents the YAML configuration file schema.
 type File struct {
-	Severity map[string][]string `yaml:"severity"`
-	Ignore   []string            `yaml:"ignore"`
+	Severity    map[string][]string `yaml:"severity"`
+	Ignore      []string            `yaml:"ignore"`
+	IgnorePaths stringList          `yaml:"ignore_paths"`
+}
+
+type stringList []string
+
+func (l *stringList) UnmarshalYAML(value *yaml.Node) error {
+	if value.Kind != yaml.SequenceNode {
+		return fmt.Errorf("expected a sequence")
+	}
+	items := make([]string, 0, len(value.Content))
+	for _, entry := range value.Content {
+		if entry.Tag == "!!null" {
+			return fmt.Errorf("ignore_paths entry is empty")
+		}
+		var item string
+		if err := entry.Decode(&item); err != nil {
+			return err
+		}
+		items = append(items, item)
+	}
+	*l = items
+	return nil
 }
 
 // Parse parses YAML config data and validates top-level keys, severity values,
@@ -102,6 +126,18 @@ func Parse(data []byte, source string) (Config, error) {
 		cfg.Ignored = ignored
 	}
 
+	if len(f.IgnorePaths) > 0 {
+		ignorePaths := make([]string, 0, len(f.IgnorePaths))
+		for _, pattern := range f.IgnorePaths {
+			normalized, err := pathfilter.NormalizePattern(pattern)
+			if err != nil {
+				return Config{}, fmt.Errorf("%s: invalid ignore_paths entry %q: %w", source, pattern, err)
+			}
+			ignorePaths = append(ignorePaths, normalized)
+		}
+		cfg.IgnorePaths = ignorePaths
+	}
+
 	return cfg, nil
 }
 
@@ -133,15 +169,15 @@ func validateTopLevelKeys(mapping *yaml.Node, source string, seen map[*yaml.Node
 			continue
 		}
 		if keyNode.Kind != yaml.ScalarNode {
-			return fmt.Errorf("%s: invalid non-string config key: allowed keys are severity, ignore", source)
+			return fmt.Errorf("%s: invalid non-string config key: allowed keys are severity, ignore, ignore_paths", source)
 		}
 		if keyNode.Tag != "!!str" {
-			return fmt.Errorf("%s: unknown config key %q: allowed keys are severity, ignore", source, keyNode.Value)
+			return fmt.Errorf("%s: unknown config key %q: allowed keys are severity, ignore, ignore_paths", source, keyNode.Value)
 		}
 		switch keyNode.Value {
-		case "severity", "ignore":
+		case "severity", "ignore", "ignore_paths":
 		default:
-			return fmt.Errorf("%s: unknown config key %q: allowed keys are severity, ignore", source, keyNode.Value)
+			return fmt.Errorf("%s: unknown config key %q: allowed keys are severity, ignore, ignore_paths", source, keyNode.Value)
 		}
 	}
 	return nil
@@ -185,6 +221,7 @@ func DefaultConfigYAML() []byte {
     - BUG
   error: []
 ignore: []
+ignore_paths: []
 `)
 }
 

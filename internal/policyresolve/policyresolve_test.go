@@ -219,4 +219,60 @@ func TestResolve(t *testing.T) {
 			t.Fatalf("CountCIFailing() = %d, want 0", got)
 		}
 	})
+
+	t.Run("config ignore_paths filter findings", func(t *testing.T) {
+		repoRoot := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(repoRoot, ".git"), 0755); err != nil {
+			t.Fatalf("MkdirAll() error: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(repoRoot, ".gh-pr-todo.yml"), []byte("ignore_paths:\n  - vendor/**\n"), 0644); err != nil {
+			t.Fatalf("WriteFile() error: %v", err)
+		}
+
+		policy, err := Resolve(nil, Options{Target: ResolveTarget("", ""), CWD: repoRoot})
+		if err != nil {
+			t.Fatalf("Resolve() unexpected error: %v", err)
+		}
+		got := policy.FilterExcludedPaths([]types.TODO{{Filename: "vendor/lib.go"}, {Filename: "src/main.go"}})
+		if len(got) != 1 || got[0].Filename != "src/main.go" {
+			t.Fatalf("FilterExcludedPaths() = %v, want only src/main.go", got)
+		}
+	})
+
+	t.Run("CLI ignore paths extend configured paths", func(t *testing.T) {
+		repoRoot := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(repoRoot, ".git"), 0755); err != nil {
+			t.Fatalf("MkdirAll() error: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(repoRoot, ".gh-pr-todo.yml"), []byte("ignore_paths:\n  - vendor/**\n"), 0644); err != nil {
+			t.Fatalf("WriteFile() error: %v", err)
+		}
+
+		policy, err := Resolve(nil, Options{
+			Target:         ResolveTarget("", ""),
+			CWD:            repoRoot,
+			CLIIgnorePaths: []string{"docs/examples/"},
+		})
+		if err != nil {
+			t.Fatalf("Resolve() unexpected error: %v", err)
+		}
+		got := policy.FilterExcludedPaths([]types.TODO{
+			{Filename: "vendor/lib.go"},
+			{Filename: "docs/examples/todo.go"},
+			{Filename: "src/main.go"},
+		})
+		if len(got) != 1 || got[0].Filename != "src/main.go" {
+			t.Fatalf("FilterExcludedPaths() = %v, want only src/main.go", got)
+		}
+	})
+
+	t.Run("invalid CLI ignore path returns validation error", func(t *testing.T) {
+		_, err := Resolve(nil, Options{
+			Target:         ResolveTarget("", ""),
+			CLIIgnorePaths: []string{"**"},
+		})
+		if err == nil {
+			t.Fatal("Resolve() expected error for catch-all CLI ignore path, got nil")
+		}
+	})
 }

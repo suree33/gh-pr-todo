@@ -278,6 +278,60 @@ func TestParse(t *testing.T) {
 		}
 	})
 
+	t.Run("ignore_paths parse and normalize", func(t *testing.T) {
+		data := []byte("ignore_paths:\n  - vendor/**\n  - './docs/examples/'\n  - '**/*.generated.go'\n")
+		cfg, err := Parse(data, "test")
+		if err != nil {
+			t.Fatalf("Parse() unexpected error: %v", err)
+		}
+		want := []string{"vendor/**", "docs/examples/**", "**/*.generated.go"}
+		if !reflect.DeepEqual(cfg.IgnorePaths, want) {
+			t.Fatalf("IgnorePaths = %v, want %v", cfg.IgnorePaths, want)
+		}
+	})
+
+	t.Run("empty ignore_paths list results in nil slice", func(t *testing.T) {
+		cfg, err := Parse([]byte("ignore_paths: []"), "test")
+		if err != nil {
+			t.Fatalf("Parse() unexpected error: %v", err)
+		}
+		if cfg.IgnorePaths != nil {
+			t.Fatalf("expected nil IgnorePaths for empty list, got %v", cfg.IgnorePaths)
+		}
+	})
+
+	t.Run("invalid ignore_paths entry returns source-rich error", func(t *testing.T) {
+		_, err := Parse([]byte("ignore_paths:\n  - '**'\n"), "/my/config.yml")
+		if err == nil {
+			t.Fatal("Parse() expected error for catch-all ignore_paths entry, got nil")
+		}
+		for _, want := range []string{"/my/config.yml", "ignore_paths", "**", "matches every path"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Fatalf("Parse() error = %q, expected to contain %q", err.Error(), want)
+			}
+		}
+	})
+
+	t.Run("null ignore_paths entry returns error", func(t *testing.T) {
+		for _, data := range []string{"ignore_paths:\n  -\n", "ignore_paths:\n  - null\n"} {
+			_, err := Parse([]byte(data), "/my/config.yml")
+			if err == nil || !strings.Contains(err.Error(), "ignore_paths entry is empty") {
+				t.Fatalf("Parse(%q) error = %v, want empty ignore_paths entry", data, err)
+			}
+		}
+	})
+
+	t.Run("explicit ignore_paths overrides null entries in inline merge", func(t *testing.T) {
+		data := []byte("<<:\n  ignore_paths:\n    -\nignore_paths:\n  - vendor/**\n")
+		cfg, err := Parse(data, "/my/config.yml")
+		if err != nil {
+			t.Fatalf("Parse() unexpected error: %v", err)
+		}
+		if !reflect.DeepEqual(cfg.IgnorePaths, []string{"vendor/**"}) {
+			t.Fatalf("IgnorePaths = %v, want [vendor/**]", cfg.IgnorePaths)
+		}
+	})
+
 	t.Run("comment-only and whitespace-only YAML returns empty config", func(t *testing.T) {
 		for _, tc := range []struct {
 			name string
@@ -293,7 +347,7 @@ func TestParse(t *testing.T) {
 				if err != nil {
 					t.Fatalf("Parse() unexpected error: %v", err)
 				}
-				if cfg.Severities != nil || cfg.Ignored != nil || !cfg.Found {
+				if cfg.Severities != nil || cfg.Ignored != nil || cfg.IgnorePaths != nil || !cfg.Found {
 					t.Fatalf("Parse() = %+v, want empty Found config", cfg)
 				}
 			})
@@ -453,9 +507,12 @@ func TestDefaultConfigYAMLParsesToRuntimeDefaults(t *testing.T) {
 			}
 		}
 
-		// ignore: [] should result in nil Ignored map (no ignored types)
+		// ignore: [] and ignore_paths: [] should result in nil collections
 		if cfg.Ignored != nil {
 			t.Fatalf("expected nil Ignored for default config, got %v", cfg.Ignored)
+		}
+		if cfg.IgnorePaths != nil {
+			t.Fatalf("expected nil IgnorePaths for default config, got %v", cfg.IgnorePaths)
 		}
 	})
 }
@@ -708,7 +765,7 @@ func TestLoadLocal(t *testing.T) {
 		if err := os.MkdirAll(globalDir, 0755); err != nil {
 			t.Fatalf("MkdirAll() error: %v", err)
 		}
-		if err := os.WriteFile(filepath.Join(globalDir, "config.yml"), []byte("severity:\n  error:\n    - TODO\n  notice:\n    - FIXME\n"), 0644); err != nil {
+		if err := os.WriteFile(filepath.Join(globalDir, "config.yml"), []byte("severity:\n  error:\n    - TODO\n  notice:\n    - FIXME\nignore_paths:\n  - vendor/**\n"), 0644); err != nil {
 			t.Fatalf("WriteFile() error: %v", err)
 		}
 
@@ -732,9 +789,12 @@ func TestLoadLocal(t *testing.T) {
 		if cfg.Severities["TODO"] != todotype.SeverityWarning {
 			t.Fatalf("expected TODO=warning (repo replaces global), got %v", cfg.Severities["TODO"])
 		}
-		// FIXME from global should NOT survive whole-file replacement
+		// FIXME and ignore_paths from global should NOT survive whole-file replacement
 		if _, exists := cfg.Severities["FIXME"]; exists {
 			t.Fatalf("FIXME should not survive repo replacement, but got %v", cfg.Severities["FIXME"])
+		}
+		if cfg.IgnorePaths != nil {
+			t.Fatalf("ignore_paths should not survive repo replacement, got %v", cfg.IgnorePaths)
 		}
 	})
 

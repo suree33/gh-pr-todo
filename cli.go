@@ -65,7 +65,7 @@ func registerFlags(fs *pflag.FlagSet, repo *string, nameOnly, isCount, isJSON, i
 	fs.Var(groupBy, "group-by", "Group TODO-style comments by: \"file\" or \"type\"")
 	fs.Var(sevFlag, "severity", "Override severity for one or more TODO types. Format: LEVEL=TYPE[,TYPE...] (e.g. --severity warning=TODO,HACK)")
 	fs.Var(ignoreFlag, "ignore", "Ignore specified TODO marker types (comma-separated, repeatable). These types are not detected or reported. Example: --ignore NOTE,HACK")
-	fs.Var(ignorePathFlag, "ignore-path", "Exclude files matching a repository-relative glob (repeatable). Example: --ignore-path 'vendor/**'")
+	fs.Var(ignorePathFlag, "ignore-path", "Ignore files matching a repository-relative glob pattern (repeatable, extends ignore_paths). Example: --ignore-path 'vendor/**'")
 }
 
 func execute(args []string, in io.Reader, out, errOut io.Writer) int {

@@ -88,6 +88,21 @@ jobs:
       - name: Test
         run: go test -v ./...
 
+  actionlint:
+    name: Actionlint
+    timeout-minutes: 15
+    runs-on: ubuntu-latest
+
+    steps:
+      - *checkout
+
+      # actionlint does not know `parallel` step groups yet (rhysd/actionlint#693).
+      - name: Actionlint
+        run: |
+          docker build --tag gh-pr-todo-actionlint .github/actionlint
+          docker run --rm -v "$(pwd):$(pwd)" -w "$(pwd)" gh-pr-todo-actionlint -color \
+            -ignore 'step must run script with "run" section or run action with "uses" section'
+
   pr-todo:
     name: PR TODO Check
     if: github.event_name == 'pull_request'

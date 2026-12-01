@@ -1,5 +1,28 @@
 # Changelog
 
+## [1.1.22](https://github.com/suree33/gh-pr-todo/compare/v1.1.21...v1.1.22) (2026-12-01)
+
+
+### Bug Fixes
+
+* **cli:** print argument errors and usage to stderr ([#192](https://github.com/suree33/gh-pr-todo/issues/192)) ([905c2b6](https://github.com/suree33/gh-pr-todo/commit/905c2b6ec1bcafd68a0157204d6f2664c9407920))
+* **config:** reject unknown top-level keys in config files ([217b4d3](https://github.com/suree33/gh-pr-todo/commit/217b4d3190a6a1c8b7ae00424b0e4d2700b55427))
+* **github:** resolve PR head repositories on older gh ([#191](https://github.com/suree33/gh-pr-todo/issues/191)) ([04f6387](https://github.com/suree33/gh-pr-todo/commit/04f63877f5cb1fb2cd74909a7a065a0741f453ec))
+* harden init, config, output, and fetch diagnostics ([#200](https://github.com/suree33/gh-pr-todo/issues/200)) ([07ea403](https://github.com/suree33/gh-pr-todo/commit/07ea403ea2e3b1cbc4e0117e75991ef7df3815ba))
+* **output:** escape workflow command prefixes ([#204](https://github.com/suree33/gh-pr-todo/issues/204)) ([db85a81](https://github.com/suree33/gh-pr-todo/commit/db85a81b04034bb8e3346ae7ce68ba78026850c6))
+* **parser:** detect TODOs in quoted diff paths ([#193](https://github.com/suree33/gh-pr-todo/issues/193)) ([398e3df](https://github.com/suree33/gh-pr-todo/commit/398e3dfb9b472813d022a5ed92a82ce4e0850577))
+
+
+### Performance Improvements
+
+* **config:** skip duplicate remote refs ([#190](https://github.com/suree33/gh-pr-todo/issues/190)) ([de391ad](https://github.com/suree33/gh-pr-todo/commit/de391ad6659ff322075a36a227d601e7edf85c88))
+
+
+### Miscellaneous Chores
+
+* **deps:** bump golang.org/x/term from 0.47.0 to 0.48.0 ([#207](https://github.com/suree33/gh-pr-todo/issues/207)) ([9f6d9b8](https://github.com/suree33/gh-pr-todo/commit/9f6d9b8951fc4fc3c1fcb45d53cfda3db0f077e1))
+* **workflow:** pin actionlint image version ([#189](https://github.com/suree33/gh-pr-todo/issues/189)) ([fde7f72](https://github.com/suree33/gh-pr-todo/commit/fde7f729a72dc276bd7e87d82ecb6c8567892373))
+
 ## [1.1.21](https://github.com/suree33/gh-pr-todo/compare/v1.1.20...v1.1.21) (2026-11-28)
 
 

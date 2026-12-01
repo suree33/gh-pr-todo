@@ -1,5 +1,24 @@
 # Changelog
 
+## [1.2.0](https://github.com/suree33/gh-pr-todo/compare/v1.1.22...v1.2.0) (2026-12-01)
+
+
+### Features
+
+* **config:** add path exclusions for TODO findings ([#201](https://github.com/suree33/gh-pr-todo/issues/201)) ([ec09cc1](https://github.com/suree33/gh-pr-todo/commit/ec09cc1a829df2d19994cb216f5c9bc131c4b114))
+* **output:** add machine-readable JSON mode ([#202](https://github.com/suree33/gh-pr-todo/issues/202)) ([3fe7d38](https://github.com/suree33/gh-pr-todo/commit/3fe7d388f5df5ee1c92d343e4da43179f4ed32f6))
+
+
+### Performance Improvements
+
+* **github:** reuse REST clients within a scan ([#203](https://github.com/suree33/gh-pr-todo/issues/203)) ([8e7bf02](https://github.com/suree33/gh-pr-todo/commit/8e7bf023575f413d2deb9cdd850eb63b2139b1b8))
+
+
+### Miscellaneous Chores
+
+* drop macOS runners and build release targets as parallel steps ([#209](https://github.com/suree33/gh-pr-todo/issues/209)) ([0ef2676](https://github.com/suree33/gh-pr-todo/commit/0ef2676b8abebc8fef803ec42afe23d295d59135))
+* run build and test without waiting for lint ([#210](https://github.com/suree33/gh-pr-todo/issues/210)) ([e345135](https://github.com/suree33/gh-pr-todo/commit/e345135c3f4cf399f96a6540ad852122c28825d5))
+
 ## [1.1.22](https://github.com/suree33/gh-pr-todo/compare/v1.1.21...v1.1.22) (2026-12-01)
 
 

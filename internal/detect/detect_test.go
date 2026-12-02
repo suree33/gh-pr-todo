@@ -1,7 +1,9 @@
 package detect
 
 import (
+	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 
 	diffpkg "github.com/Suree33/gh-pr-todo/internal/diff"
@@ -36,11 +38,11 @@ index 1234567..abcdefg 100644
 			},
 		},
 		{
-			name: "Multiple comment formats (//、#、<!--、;、/*)",
-			input: `diff --git a/multi.go b/multi.go
+			name: "Multiple comment formats in an unsupported file (//、#、<!--、;、/*)",
+			input: `diff --git a/multi.xyz b/multi.xyz
 index 1234567..abcdefg 100644
---- a/multi.go
-+++ b/multi.go
+--- a/multi.xyz
++++ b/multi.xyz
 @@ -1,5 +1,10 @@
  package main
 
@@ -52,31 +54,31 @@ index 1234567..abcdefg 100644
  func main() {`,
 			expected: []types.TODO{
 				{
-					Filename: "multi.go",
+					Filename: "multi.xyz",
 					Line:     2,
 					Comment:  "// TODO: Go style comment",
 					Type:     "TODO",
 				},
 				{
-					Filename: "multi.go",
+					Filename: "multi.xyz",
 					Line:     3,
 					Comment:  "# TODO: Shell style comment",
 					Type:     "TODO",
 				},
 				{
-					Filename: "multi.go",
+					Filename: "multi.xyz",
 					Line:     4,
 					Comment:  "<!-- TODO: HTML style comment -->",
 					Type:     "TODO",
 				},
 				{
-					Filename: "multi.go",
+					Filename: "multi.xyz",
 					Line:     5,
 					Comment:  "; TODO: Assembly style comment",
 					Type:     "TODO",
 				},
 				{
-					Filename: "multi.go",
+					Filename: "multi.xyz",
 					Line:     6,
 					Comment:  "/* TODO: C style comment",
 					Type:     "TODO",
@@ -378,7 +380,7 @@ index 1234567..abcdefg 100644
 			},
 		},
 		{
-			name: "Block comment with TODO on added line only",
+			name: "Block comment with TODO on opener and NOTE on continuation",
 			diff: `diff --git a/main.go b/main.go
 index 1234567..abcdefg 100644
 --- a/main.go
@@ -395,6 +397,7 @@ index 1234567..abcdefg 100644
 			},
 			expected: []types.TODO{
 				{Filename: "main.go", Line: 3, Comment: "/* TODO: first task", Type: "TODO"},
+				{Filename: "main.go", Line: 4, Comment: "* NOTE: second note", Type: "NOTE"},
 			},
 		},
 		{
@@ -514,6 +517,268 @@ index 1234567..abcdefg 100644
 	}
 }
 
+func singleFileAddedDiff(path, content string) string {
+	lines := strings.Split(strings.TrimSuffix(content, "\n"), "\n")
+	var diffText strings.Builder
+	fmt.Fprintf(&diffText, "diff --git a/%s b/%s\n--- /dev/null\n+++ b/%s\n@@ -0,0 +1,%d @@\n", path, path, path, len(lines))
+	for _, line := range lines {
+		diffText.WriteByte('+')
+		diffText.WriteString(line)
+		diffText.WriteByte('\n')
+	}
+	return diffText.String()
+}
+
+func TestExtractTODOsTreeSitterCommentBodies(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name     string
+		path     string
+		content  string
+		expected []types.TODO
+	}{
+		{
+			name: "Go block comment continuation",
+			path: "main.go",
+			content: "package main\n" +
+				"/*\n" +
+				" * TODO: continuation task\n" +
+				" */\n" +
+				"func main() {}\n",
+			expected: []types.TODO{
+				{Filename: "main.go", Line: 3, Comment: "* TODO: continuation task", Type: "TODO"},
+			},
+		},
+		{
+			name: "Go string literal is not a comment",
+			path: "main.go",
+			content: "package main\n" +
+				"const text = \"TODO: not a comment\"\n" +
+				"func main() {}\n",
+			expected: nil,
+		},
+		{
+			name: "Lua line inline and long block comments",
+			path: "script.lua",
+			content: "-- TODO: line task\n" +
+				"--[[\n" +
+				"FIXME: block continuation\n" +
+				"]]\n" +
+				"local x = 1 -- NOTE: inline task\n",
+			expected: []types.TODO{
+				{Filename: "script.lua", Line: 1, Comment: "-- TODO: line task", Type: "TODO"},
+				{Filename: "script.lua", Line: 3, Comment: "FIXME: block continuation", Type: "FIXME"},
+				{Filename: "script.lua", Line: 5, Comment: "-- NOTE: inline task", Type: "NOTE"},
+			},
+		},
+		{
+			name: "SQL line and block comments",
+			path: "query.sql",
+			content: "-- TODO: line task\n" +
+				"/*\n" +
+				" * FIXME: decorated continuation\n" +
+				"HACK: bare continuation\n" +
+				"*/\n" +
+				"select 1;\n",
+			expected: []types.TODO{
+				{Filename: "query.sql", Line: 1, Comment: "-- TODO: line task", Type: "TODO"},
+				{Filename: "query.sql", Line: 3, Comment: "* FIXME: decorated continuation", Type: "FIXME"},
+				{Filename: "query.sql", Line: 4, Comment: "HACK: bare continuation", Type: "HACK"},
+			},
+		},
+		{
+			name: "Haskell line and block comments",
+			path: "Main.hs",
+			content: "-- TODO: line task\n" +
+				"{-\n" +
+				"FIXME: block continuation\n" +
+				"-}\n" +
+				"main = pure ()\n",
+			expected: []types.TODO{
+				{Filename: "Main.hs", Line: 1, Comment: "-- TODO: line task", Type: "TODO"},
+				{Filename: "Main.hs", Line: 3, Comment: "FIXME: block continuation", Type: "FIXME"},
+			},
+		},
+		{
+			name: "MATLAB line and block comments",
+			path: "analysis.m",
+			content: "% TODO: line task\n" +
+				"%{\n" +
+				"FIXME: block continuation\n" +
+				"%}\n" +
+				"x = 1;\n",
+			expected: []types.TODO{
+				{Filename: "analysis.m", Line: 1, Comment: "% TODO: line task", Type: "TODO"},
+				{Filename: "analysis.m", Line: 3, Comment: "FIXME: block continuation", Type: "FIXME"},
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			diffText := singleFileAddedDiff(tt.path, tt.content)
+			files := map[string][]byte{tt.path: []byte(tt.content)}
+			got := ExtractTODOs(diffpkg.Parse(diffText), files, defaultTypesForPathTest)
+			if !reflect.DeepEqual(got, tt.expected) {
+				t.Errorf("ExtractTODOs() = %#v, expected %#v", got, tt.expected)
+			}
+		})
+	}
+}
+
+func TestExtractTODOsTreeSitterDetectsCustomTypeOnContinuation(t *testing.T) {
+	t.Parallel()
+	content := "package main\n" +
+		"/*\n" +
+		" * SECURITY: custom continuation\n" +
+		" */\n" +
+		"func main() {}\n"
+	diffText := singleFileAddedDiff("main.go", content)
+	files := map[string][]byte{"main.go": []byte(content)}
+	got := ExtractTODOs(diffpkg.Parse(diffText), files, []string{"TODO", "SECURITY"})
+	want := []types.TODO{{Filename: "main.go", Line: 3, Comment: "* SECURITY: custom continuation", Type: "SECURITY"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("ExtractTODOs() = %#v, expected %#v", got, want)
+	}
+}
+
+func TestExtractTODOsFallbackDetectsBlockContinuationLines(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name      string
+		path      string
+		content   string
+		todoTypes []string
+		expected  []types.TODO
+	}{
+		{
+			name: "Go decorated continuation",
+			path: "main.go",
+			content: "package main\n" +
+				"/*\n" +
+				" * TODO: continuation task\n" +
+				" */\n" +
+				"func main() {}\n",
+			todoTypes: defaultTypesForPathTest,
+			expected: []types.TODO{
+				{Filename: "main.go", Line: 3, Comment: "* TODO: continuation task", Type: "TODO"},
+			},
+		},
+		{
+			name: "Lua line and long block comments",
+			path: "script.lua",
+			content: "-- TODO: line task\n" +
+				"--[[ FIXME: block task ]]\n",
+			todoTypes: defaultTypesForPathTest,
+			expected: []types.TODO{
+				{Filename: "script.lua", Line: 1, Comment: "-- TODO: line task", Type: "TODO"},
+				{Filename: "script.lua", Line: 2, Comment: "--[[ FIXME: block task ]]", Type: "FIXME"},
+			},
+		},
+		{
+			name: "SQL line and inline block comments",
+			path: "query.sql",
+			content: "-- TODO: line task\n" +
+				"/* FIXME: block task */\n",
+			todoTypes: defaultTypesForPathTest,
+			expected: []types.TODO{
+				{Filename: "query.sql", Line: 1, Comment: "-- TODO: line task", Type: "TODO"},
+				{Filename: "query.sql", Line: 2, Comment: "/* FIXME: block task */", Type: "FIXME"},
+			},
+		},
+		{
+			name: "Haskell line and inline block comments",
+			path: "Main.hs",
+			content: "-- TODO: line task\n" +
+				"{- FIXME: block task -}\n",
+			todoTypes: defaultTypesForPathTest,
+			expected: []types.TODO{
+				{Filename: "Main.hs", Line: 1, Comment: "-- TODO: line task", Type: "TODO"},
+				{Filename: "Main.hs", Line: 2, Comment: "{- FIXME: block task -}", Type: "FIXME"},
+			},
+		},
+		{
+			name: "MATLAB line and inline block comments",
+			path: "analysis.m",
+			content: "% TODO: line task\n" +
+				"%{ FIXME: block task %}\n",
+			todoTypes: defaultTypesForPathTest,
+			expected: []types.TODO{
+				{Filename: "analysis.m", Line: 1, Comment: "% TODO: line task", Type: "TODO"},
+				{Filename: "analysis.m", Line: 2, Comment: "%{ FIXME: block task %}", Type: "FIXME"},
+			},
+		},
+		{
+			name: "Lua bare continuation is not safe in regex fallback",
+			path: "script.lua",
+			content: "--[[\n" +
+				"FIXME: block continuation\n" +
+				"]]\n",
+			todoTypes: defaultTypesForPathTest,
+			expected:  nil,
+		},
+		{
+			name: "SQL decorated continuation",
+			path: "query.sql",
+			content: "/*\n" +
+				" * FIXME: block continuation\n" +
+				"*/\n",
+			todoTypes: defaultTypesForPathTest,
+			expected: []types.TODO{
+				{Filename: "query.sql", Line: 2, Comment: "* FIXME: block continuation", Type: "FIXME"},
+			},
+		},
+		{
+			name: "Haskell bare continuation is not safe in regex fallback",
+			path: "Main.hs",
+			content: "{-\n" +
+				"FIXME: block continuation\n" +
+				"-}\n",
+			todoTypes: defaultTypesForPathTest,
+			expected:  nil,
+		},
+		{
+			name: "MATLAB bare continuation is not safe in regex fallback",
+			path: "analysis.m",
+			content: "%{\n" +
+				"FIXME: block continuation\n" +
+				"%}\n",
+			todoTypes: defaultTypesForPathTest,
+			expected:  nil,
+		},
+		{
+			name:      "plain text marker is not a comment",
+			path:      "main.go",
+			content:   "TODO: plain text\n",
+			todoTypes: defaultTypesForPathTest,
+			expected:  nil,
+		},
+		{
+			name: "custom marker continuation",
+			path: "main.go",
+			content: "package main\n" +
+				"/*\n" +
+				" * SECURITY: custom continuation\n" +
+				" */\n" +
+				"func main() {}\n",
+			todoTypes: []string{"TODO", "SECURITY"},
+			expected: []types.TODO{
+				{Filename: "main.go", Line: 3, Comment: "* SECURITY: custom continuation", Type: "SECURITY"},
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			diffText := singleFileAddedDiff(tt.path, tt.content)
+			got := ExtractTODOs(diffpkg.Parse(diffText), nil, tt.todoTypes)
+			if !reflect.DeepEqual(got, tt.expected) {
+				t.Errorf("ExtractTODOs() = %#v, expected %#v", got, tt.expected)
+			}
+		})
+	}
+}
+
 func TestTodoRegex(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -539,10 +804,11 @@ func TestTodoRegex(t *testing.T) {
 		{"Empty line", "", false, ""},
 	}
 
-	re := compileTODORegex([]string{"TODO", "FIXME", "HACK", "NOTE", "XXX", "BUG"})
+	re := compileMarkerRegex([]string{"TODO", "FIXME", "HACK", "NOTE", "XXX", "BUG"})
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			matches := re.FindStringSubmatch(tt.input)
+			normalized := normalizeCommentLines(tt.input, genericCommentSyntax)
+			matches := re.FindStringSubmatch(normalized[0])
 			if tt.matches {
 				if len(matches) < 2 {
 					t.Errorf("Expected regex to match %q, but it didn't", tt.input)
@@ -563,8 +829,8 @@ func TestTodoRegex(t *testing.T) {
 func TestCompileTODORegexTypeBoundaries(t *testing.T) {
 	t.Parallel()
 	t.Run("prefers longer type names", func(t *testing.T) {
-		re := compileTODORegex([]string{"TODO", "TODO2"})
-		matches := re.FindStringSubmatch("// TODO2: longer marker")
+		re := compileMarkerRegex([]string{"TODO", "TODO2"})
+		matches := re.FindStringSubmatch("TODO2: longer marker")
 		if len(matches) < 3 {
 			t.Fatalf("expected TODO2 marker to match")
 		}
@@ -574,15 +840,15 @@ func TestCompileTODORegexTypeBoundaries(t *testing.T) {
 	})
 
 	t.Run("does not match unconfigured prefixed marker", func(t *testing.T) {
-		re := compileTODORegex([]string{"TODO"})
-		if matches := re.FindStringSubmatch("// TODO2: longer marker"); len(matches) > 0 {
+		re := compileMarkerRegex([]string{"TODO"})
+		if matches := re.FindStringSubmatch("TODO2: longer marker"); len(matches) > 0 {
 			t.Fatalf("expected no match, got %v", matches)
 		}
 	})
 
 	t.Run("empty type list matches nothing", func(t *testing.T) {
-		re := compileTODORegex(nil)
-		if matches := re.FindStringSubmatch("// TODO: regular marker"); len(matches) > 0 {
+		re := compileMarkerRegex(nil)
+		if matches := re.FindStringSubmatch("TODO: regular marker"); len(matches) > 0 {
 			t.Fatalf("expected no match, got %v", matches)
 		}
 	})
@@ -639,6 +905,30 @@ func TestExtractTODOsHandlesAddedHeaderPrefix(t *testing.T) {
 	}
 }
 
+func TestMatchPrefilterLine(t *testing.T) {
+	t.Parallel()
+	re := compileMarkerRegex([]string{"TODO"})
+	tests := []struct {
+		name   string
+		line   string
+		syntax commentSyntax
+		want   bool
+	}{
+		{name: "explicit comment opener", line: "// TODO: task", syntax: cLineBlockCommentSyntax, want: true},
+		{name: "bare continuation in block comment language", line: "TODO: task", syntax: luaCommentSyntax, want: true},
+		{name: "bare line in line comment language", line: "TODO: task", syntax: hashCommentSyntax, want: false},
+		{name: "non-marker line", line: "done already", syntax: cLineBlockCommentSyntax, want: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := matchPrefilterLine(tt.line, tt.syntax, re); got != tt.want {
+				t.Errorf("matchPrefilterLine() = %v, expected %v", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestExtractPathsRequiringContents(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -677,6 +967,32 @@ func TestExtractPathsRequiringContents(t *testing.T) {
 +// TODO: implement`,
 			todoTypes: defaultTypesForPathTest,
 			expected:  []string{"main.go"},
+		},
+		{
+			name: "supported file with marker only on block continuation",
+			diff: `diff --git a/main.go b/main.go
+--- a/main.go
++++ b/main.go
+@@ -1,1 +1,4 @@
+ package main
++/*
++ * TODO: implement
++ */`,
+			todoTypes: defaultTypesForPathTest,
+			expected:  []string{"main.go"},
+		},
+		{
+			name: "supported file with bare block continuation prefilter",
+			diff: `diff --git a/script.lua b/script.lua
+--- a/script.lua
++++ b/script.lua
+@@ -1,1 +1,4 @@
+ local x = 1
++--[[
++FIXME: implement
++]]`,
+			todoTypes: defaultTypesForPathTest,
+			expected:  []string{"script.lua"},
 		},
 		{
 			name: "added source line beginning with diff header prefix",

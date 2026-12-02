@@ -665,15 +665,13 @@ func TestExtractTODOsFallbackDetectsBlockContinuationLines(t *testing.T) {
 			},
 		},
 		{
-			name: "Lua bare continuation",
+			name: "Lua bare continuation is not safe in regex fallback",
 			path: "script.lua",
 			content: "--[[\n" +
 				"FIXME: block continuation\n" +
 				"]]\n",
 			todoTypes: defaultTypesForPathTest,
-			expected: []types.TODO{
-				{Filename: "script.lua", Line: 2, Comment: "FIXME: block continuation", Type: "FIXME"},
-			},
+			expected:  nil,
 		},
 		{
 			name: "SQL decorated continuation",
@@ -687,26 +685,29 @@ func TestExtractTODOsFallbackDetectsBlockContinuationLines(t *testing.T) {
 			},
 		},
 		{
-			name: "Haskell bare continuation",
+			name: "Haskell bare continuation is not safe in regex fallback",
 			path: "Main.hs",
 			content: "{-\n" +
 				"FIXME: block continuation\n" +
 				"-}\n",
 			todoTypes: defaultTypesForPathTest,
-			expected: []types.TODO{
-				{Filename: "Main.hs", Line: 2, Comment: "FIXME: block continuation", Type: "FIXME"},
-			},
+			expected:  nil,
 		},
 		{
-			name: "MATLAB bare continuation",
+			name: "MATLAB bare continuation is not safe in regex fallback",
 			path: "analysis.m",
 			content: "%{\n" +
 				"FIXME: block continuation\n" +
 				"%}\n",
 			todoTypes: defaultTypesForPathTest,
-			expected: []types.TODO{
-				{Filename: "analysis.m", Line: 2, Comment: "FIXME: block continuation", Type: "FIXME"},
-			},
+			expected:  nil,
+		},
+		{
+			name:      "plain text marker is not a comment",
+			path:      "main.go",
+			content:   "TODO: plain text\n",
+			todoTypes: defaultTypesForPathTest,
+			expected:  nil,
 		},
 		{
 			name: "custom marker continuation",
@@ -911,6 +912,19 @@ func TestExtractPathsRequiringContents(t *testing.T) {
 + */`,
 			todoTypes: defaultTypesForPathTest,
 			expected:  []string{"main.go"},
+		},
+		{
+			name: "supported file with bare block continuation prefilter",
+			diff: `diff --git a/script.lua b/script.lua
+--- a/script.lua
++++ b/script.lua
+@@ -1,1 +1,4 @@
+ local x = 1
++--[[
++FIXME: implement
++]]`,
+			todoTypes: defaultTypesForPathTest,
+			expected:  []string{"script.lua"},
 		},
 		{
 			name: "added source line beginning with diff header prefix",

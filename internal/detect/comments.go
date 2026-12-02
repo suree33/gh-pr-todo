@@ -10,21 +10,19 @@ import (
 )
 
 type commentSyntax struct {
-	linePrefixes          []string
-	blockOpeners          []string
-	blockClosers          []string
-	continuationPrefixes  []string
-	luaLongBrackets       bool
-	allowBareContinuation bool
+	linePrefixes         []string
+	blockOpeners         []string
+	blockClosers         []string
+	continuationPrefixes []string
+	luaLongBrackets      bool
 }
 
 var (
 	cLineBlockCommentSyntax = commentSyntax{
-		linePrefixes:          []string{"//"},
-		blockOpeners:          []string{"/*"},
-		blockClosers:          []string{"*/"},
-		continuationPrefixes:  []string{"*"},
-		allowBareContinuation: true,
+		linePrefixes:         []string{"//"},
+		blockOpeners:         []string{"/*"},
+		blockClosers:         []string{"*/"},
+		continuationPrefixes: []string{"*"},
 	}
 	hashCommentSyntax = commentSyntax{
 		linePrefixes: []string{"#"},
@@ -33,41 +31,35 @@ var (
 		linePrefixes: []string{";"},
 	}
 	htmlCommentSyntax = commentSyntax{
-		blockOpeners:          []string{"<!--"},
-		blockClosers:          []string{"-->"},
-		continuationPrefixes:  []string{"*"},
-		allowBareContinuation: true,
+		blockOpeners:         []string{"<!--"},
+		blockClosers:         []string{"-->"},
+		continuationPrefixes: []string{"*"},
 	}
 	luaCommentSyntax = commentSyntax{
-		linePrefixes:          []string{"--"},
-		luaLongBrackets:       true,
-		allowBareContinuation: true,
+		linePrefixes:    []string{"--"},
+		luaLongBrackets: true,
 	}
 	sqlCommentSyntax = commentSyntax{
-		linePrefixes:          []string{"--"},
-		blockOpeners:          []string{"/*"},
-		blockClosers:          []string{"*/"},
-		continuationPrefixes:  []string{"*"},
-		allowBareContinuation: true,
+		linePrefixes:         []string{"--"},
+		blockOpeners:         []string{"/*"},
+		blockClosers:         []string{"*/"},
+		continuationPrefixes: []string{"*"},
 	}
 	haskellCommentSyntax = commentSyntax{
-		linePrefixes:          []string{"--"},
-		blockOpeners:          []string{"{-"},
-		blockClosers:          []string{"-}"},
-		allowBareContinuation: true,
+		linePrefixes: []string{"--"},
+		blockOpeners: []string{"{-"},
+		blockClosers: []string{"-}"},
 	}
 	matlabCommentSyntax = commentSyntax{
-		linePrefixes:          []string{"%"},
-		blockOpeners:          []string{"%{"},
-		blockClosers:          []string{"%}"},
-		allowBareContinuation: true,
+		linePrefixes: []string{"%"},
+		blockOpeners: []string{"%{"},
+		blockClosers: []string{"%}"},
 	}
 	supportedFallbackCommentSyntax = commentSyntax{
-		linePrefixes:          []string{"//", "#", ";"},
-		blockOpeners:          []string{"/*", "<!--"},
-		blockClosers:          []string{"*/", "-->"},
-		continuationPrefixes:  []string{"*"},
-		allowBareContinuation: true,
+		linePrefixes:         []string{"//", "#", ";"},
+		blockOpeners:         []string{"/*", "<!--"},
+		blockClosers:         []string{"*/", "-->"},
+		continuationPrefixes: []string{"*"},
 	}
 	unknownFileCommentSyntax = commentSyntax{
 		linePrefixes:         []string{"//", "#", ";"},
@@ -116,10 +108,9 @@ func commentSyntaxForLanguage(language string) commentSyntax {
 		return cLineBlockCommentSyntax
 	case "css":
 		return commentSyntax{
-			blockOpeners:          []string{"/*"},
-			blockClosers:          []string{"*/"},
-			continuationPrefixes:  []string{"*"},
-			allowBareContinuation: true,
+			blockOpeners:         []string{"/*"},
+			blockClosers:         []string{"*/"},
+			continuationPrefixes: []string{"*"},
 		}
 	default:
 		return supportedFallbackCommentSyntax

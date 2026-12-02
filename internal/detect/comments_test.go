@@ -24,10 +24,9 @@ func TestCommentSyntaxForLanguage(t *testing.T) {
 		{language: "go", want: cLineBlockCommentSyntax},
 		{language: "scss", want: cLineBlockCommentSyntax},
 		{language: "css", want: commentSyntax{
-			blockOpeners:          []string{"/*"},
-			blockClosers:          []string{"*/"},
-			continuationPrefixes:  []string{"*"},
-			allowBareContinuation: true,
+			blockOpeners:         []string{"/*"},
+			blockClosers:         []string{"*/"},
+			continuationPrefixes: []string{"*"},
 		}},
 		{language: "unknown-language", want: supportedFallbackCommentSyntax},
 	}

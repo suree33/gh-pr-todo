@@ -74,7 +74,7 @@ func PathsRequiringContents(parsed diff.Diff, todoTypes []string) []string {
 		}
 		syntax := commentSyntaxForLanguage(entry.Name)
 		for _, line := range file.AddedLines {
-			if _, _, ok := matchFallbackLine(line.Text, syntax, re); !ok {
+			if !matchPrefilterLine(line.Text, syntax, re) {
 				continue
 			}
 			seen[file.Path] = struct{}{}
@@ -246,6 +246,17 @@ func parseAddedLinesWithRegex(file diff.File, re *regexp.Regexp) []types.TODO {
 	return todos
 }
 
+func matchPrefilterLine(line string, syntax commentSyntax, re *regexp.Regexp) bool {
+	if _, _, ok := matchFallbackLine(line, syntax, re); ok {
+		return true
+	}
+	if len(syntax.blockOpeners) == 0 && !syntax.luaLongBrackets {
+		return false
+	}
+	normalized := normalizeContinuationCandidate(strings.TrimSpace(line), syntax)
+	return len(re.FindStringSubmatch(normalized)) > 2
+}
+
 func matchFallbackLine(line string, syntax commentSyntax, re *regexp.Regexp) (string, string, bool) {
 	for _, candidate := range fallbackOpenerCandidates(line, syntax) {
 		normalized := normalizeCommentLines(candidate, syntax)
@@ -257,10 +268,10 @@ func matchFallbackLine(line string, syntax commentSyntax, re *regexp.Regexp) (st
 		}
 	}
 
-	if !syntax.allowBareContinuation {
+	candidate := strings.TrimSpace(line)
+	if _, ok := longestPrefix(candidate, syntax.continuationPrefixes); !ok {
 		return "", "", false
 	}
-	candidate := strings.TrimSpace(line)
 	normalized := normalizeContinuationCandidate(candidate, syntax)
 	if matches := re.FindStringSubmatch(normalized); len(matches) > 2 {
 		return candidate, strings.ToUpper(matches[2]), true

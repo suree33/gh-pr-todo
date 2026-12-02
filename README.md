@@ -413,7 +413,7 @@ Set `no-ci-fail: true` to suppress exit `1` even when error-level TODOs are foun
 
 ## Supported Comment Formats
 
-The tool recognizes TODO-style comments in various formats:
+The tool recognizes TODO-style comments in various formats. In languages supported by Tree-sitter, detection is based on parsed comment nodes, including continuation lines inside block comments.
 
 | Format              | Example                              |
 | ------------------- | ------------------------------------ |
@@ -422,6 +422,8 @@ The tool recognizes TODO-style comments in various formats:
 | **Shell/Python**    | `# FIXME: Optimization needed`       |
 | **HTML/XML**        | `<!-- NOTE: Review this section -->` |
 | **Assembly/Config** | `; XXX: Temporary workaround`        |
+| **Lua/SQL/Haskell** | `-- TODO: Handle this case`          |
+| **MATLAB/Erlang**   | `% TODO: Handle this case`           |
 
 ## Supported Keywords
 

@@ -20,18 +20,12 @@ var commentNodeTypes = map[string]bool{
 	"documentation_comment": true,
 }
 
-// compileTODORegex builds a case-insensitive regex that matches TODO-style
-// comments for the given marker types. Marker names are escaped for literal
-// matching. The result is sorted for deterministic regex construction.
-func compileTODORegex(todoTypes []string) *regexp.Regexp {
+func sortedTODOTypes(todoTypes []string) []string {
 	sorted := make([]string, 0, len(todoTypes))
 	for _, todoType := range todoTypes {
 		if strings.TrimSpace(todoType) != "" {
 			sorted = append(sorted, todoType)
 		}
-	}
-	if len(sorted) == 0 {
-		return regexp.MustCompile(`a^`)
 	}
 	sort.Slice(sorted, func(i, j int) bool {
 		if len(sorted[i]) != len(sorted[j]) {
@@ -39,32 +33,48 @@ func compileTODORegex(todoTypes []string) *regexp.Regexp {
 		}
 		return sorted[i] < sorted[j]
 	})
+	return sorted
+}
 
+func todoTypeAlternation(todoTypes []string) string {
+	sorted := sortedTODOTypes(todoTypes)
 	quoted := make([]string, len(sorted))
 	for i, todoType := range sorted {
 		quoted[i] = regexp.QuoteMeta(todoType)
 	}
+	return strings.Join(quoted, "|")
+}
 
-	pattern := fmt.Sprintf(`(?i)((?://|#|<!--|;|/\*)\s*(%s)(?:$|[^[:alnum:]_].*))`, strings.Join(quoted, "|"))
+// compileMarkerRegex builds a case-insensitive regex that matches configured
+// markers at the start of comment body text after comment syntax is removed.
+func compileMarkerRegex(todoTypes []string) *regexp.Regexp {
+	alternation := todoTypeAlternation(todoTypes)
+	if alternation == "" {
+		return regexp.MustCompile(`a^`)
+	}
+	pattern := fmt.Sprintf(`(?i)^\s*((%s)(?:$|[^[:alnum:]_].*))`, alternation)
 	return regexp.MustCompile(pattern)
 }
 
 // PathsRequiringContents returns supported changed files whose added lines
-// contain one of the configured TODO markers.
+// may contain one of the configured TODO markers. This is a pre-filter for
+// content fetching; Tree-sitter comment nodes make the final decision.
 func PathsRequiringContents(parsed diff.Diff, todoTypes []string) []string {
-	re := compileTODORegex(todoTypes)
+	re := compileMarkerRegex(todoTypes)
 	var paths []string
 	seen := make(map[string]struct{})
 
 	for _, file := range parsed.Files {
-		if file.Path == "" || grammars.DetectLanguage(file.Path) == nil {
+		entry := grammars.DetectLanguage(file.Path)
+		if file.Path == "" || entry == nil {
 			continue
 		}
 		if _, exists := seen[file.Path]; exists {
 			continue
 		}
+		syntax := commentSyntaxForLanguage(entry.Name)
 		for _, line := range file.AddedLines {
-			if len(re.FindStringSubmatch(line.Text)) <= 2 {
+			if _, _, ok := matchFallbackLine(line.Text, syntax, re); !ok {
 				continue
 			}
 			seen[file.Path] = struct{}{}
@@ -78,7 +88,7 @@ func PathsRequiringContents(parsed diff.Diff, todoTypes []string) []string {
 // ExtractTODOs extracts TODO comments using Tree-sitter for supported
 // languages, falling back to regex for unsupported files or missing contents.
 func ExtractTODOs(parsed diff.Diff, files map[string][]byte, todoTypes []string) []types.TODO {
-	re := compileTODORegex(todoTypes)
+	re := compileMarkerRegex(todoTypes)
 	var todos []types.TODO
 	missing := make(map[string]bool)
 
@@ -133,22 +143,23 @@ func parseTODOsWithTreeSitter(file diff.File, content []byte, re *regexp.Regexp)
 	}
 
 	todos := make([]types.TODO, 0)
-	walkTree(root, bt, file, &todos, re)
+	syntax := commentSyntaxForLanguage(entry.Name)
+	walkTree(root, bt, file, &todos, re, syntax)
 	return todos
 }
 
 // walkTree recursively walks the AST and collects TODO comments from comment nodes.
-func walkTree(node *gotreesitter.Node, bt *gotreesitter.BoundTree, file diff.File, todos *[]types.TODO, re *regexp.Regexp) {
+func walkTree(node *gotreesitter.Node, bt *gotreesitter.BoundTree, file diff.File, todos *[]types.TODO, re *regexp.Regexp, syntax commentSyntax) {
 	nodeType := bt.NodeType(node)
 	if isCommentNode(nodeType) {
-		extractTODOsFromComment(node, bt, file, todos, re)
+		extractTODOsFromComment(node, bt, file, todos, re, syntax)
 		return
 	}
 
 	for i := 0; i < node.ChildCount(); i++ {
 		child := node.Child(i)
 		if child != nil {
-			walkTree(child, bt, file, todos, re)
+			walkTree(child, bt, file, todos, re, syntax)
 		}
 	}
 }
@@ -162,12 +173,13 @@ func isCommentNode(nodeType string) bool {
 }
 
 // extractTODOsFromComment checks if a comment node intersects with added lines
-// and extracts TODO markers from it.
-func extractTODOsFromComment(node *gotreesitter.Node, bt *gotreesitter.BoundTree, file diff.File, todos *[]types.TODO, re *regexp.Regexp) {
+// and extracts TODO markers from the comment body with its syntax removed.
+func extractTODOsFromComment(node *gotreesitter.Node, bt *gotreesitter.BoundTree, file diff.File, todos *[]types.TODO, re *regexp.Regexp, syntax commentSyntax) {
 	nodeStartLine := int(node.StartPoint().Row) + 1
 
 	commentText := bt.NodeText(node)
 	lines := strings.Split(commentText, "\n")
+	normalizedLines := normalizeCommentLines(commentText, syntax)
 
 	for i, line := range lines {
 		fileLine := nodeStartLine + i
@@ -175,11 +187,11 @@ func extractTODOsFromComment(node *gotreesitter.Node, bt *gotreesitter.BoundTree
 			continue
 		}
 
-		if matches := re.FindStringSubmatch(line); len(matches) > 2 {
+		if matches := re.FindStringSubmatch(normalizedLines[i]); len(matches) > 2 {
 			*todos = append(*todos, types.TODO{
 				Filename: file.Path,
 				Line:     fileLine,
-				Comment:  strings.TrimSpace(matches[1]),
+				Comment:  strings.TrimSpace(line),
 				Type:     strings.ToUpper(matches[2]),
 			})
 		}
@@ -196,21 +208,21 @@ func lineInRanges(line int, ranges []diff.LineRange) bool {
 	return false
 }
 
-// parseTODOsWithRegex is the fallback that applies regex matching against
-// added lines identified from the file content.
+// parseTODOsWithRegex is the fallback that applies language-specific comment
+// syntax matching against added lines identified from the file content.
 func parseTODOsWithRegex(file diff.File, content []byte, re *regexp.Regexp) []types.TODO {
 	var todos []types.TODO
 	lines := strings.Split(string(content), "\n")
+	syntax := commentSyntaxForPath(file.Path)
 
 	for _, lineRange := range file.AddedRanges {
 		for line := lineRange.Start; line <= lineRange.End && line <= len(lines); line++ {
-			text := lines[line-1]
-			if matches := re.FindStringSubmatch(text); len(matches) > 2 {
+			if comment, todoType, ok := matchFallbackLine(lines[line-1], syntax, re); ok {
 				todos = append(todos, types.TODO{
 					Filename: file.Path,
 					Line:     line,
-					Comment:  strings.TrimSpace(matches[1]),
-					Type:     strings.ToUpper(matches[2]),
+					Comment:  comment,
+					Type:     todoType,
 				})
 			}
 		}
@@ -220,15 +232,38 @@ func parseTODOsWithRegex(file diff.File, content []byte, re *regexp.Regexp) []ty
 
 func parseAddedLinesWithRegex(file diff.File, re *regexp.Regexp) []types.TODO {
 	var todos []types.TODO
+	syntax := commentSyntaxForPath(file.Path)
 	for _, line := range file.AddedLines {
-		if matches := re.FindStringSubmatch(line.Text); len(matches) > 2 {
+		if comment, todoType, ok := matchFallbackLine(line.Text, syntax, re); ok {
 			todos = append(todos, types.TODO{
 				Filename: file.Path,
 				Line:     line.Number,
-				Comment:  strings.TrimSpace(matches[1]),
-				Type:     strings.ToUpper(matches[2]),
+				Comment:  comment,
+				Type:     todoType,
 			})
 		}
 	}
 	return todos
+}
+
+func matchFallbackLine(line string, syntax commentSyntax, re *regexp.Regexp) (string, string, bool) {
+	for _, candidate := range fallbackOpenerCandidates(line, syntax) {
+		normalized := normalizeCommentLines(candidate, syntax)
+		if len(normalized) == 0 {
+			continue
+		}
+		if matches := re.FindStringSubmatch(normalized[0]); len(matches) > 2 {
+			return candidate, strings.ToUpper(matches[2]), true
+		}
+	}
+
+	if !syntax.allowBareContinuation {
+		return "", "", false
+	}
+	candidate := strings.TrimSpace(line)
+	normalized := normalizeContinuationCandidate(candidate, syntax)
+	if matches := re.FindStringSubmatch(normalized); len(matches) > 2 {
+		return candidate, strings.ToUpper(matches[2]), true
+	}
+	return "", "", false
 }

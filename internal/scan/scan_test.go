@@ -166,6 +166,35 @@ diff --git a/security.go b/security.go
 	}
 }
 
+func TestCollectDetectsBlockCommentContinuation(t *testing.T) {
+	t.Parallel()
+
+	diffOutput := `diff --git a/main.go b/main.go
+--- a/main.go
++++ b/main.go
+@@ -1,1 +1,4 @@
+ package main
++/*
++ * TODO: continuation task
++ */
+`
+	source := &stubSource{
+		diff:  diffOutput,
+		files: map[string][]byte{"main.go": []byte("package main\n/*\n * TODO: continuation task\n */\n")},
+	}
+	result, err := Collect(source, defaultScanPolicy(), nil)
+	if err != nil {
+		t.Fatalf("Collect() unexpected error = %v", err)
+	}
+	if !reflect.DeepEqual(source.gotPaths, []string{"main.go"}) {
+		t.Fatalf("content paths = %v, expected [main.go]", source.gotPaths)
+	}
+	want := []types.TODO{{Filename: "main.go", Line: 3, Comment: "* TODO: continuation task", Type: "TODO"}}
+	if !reflect.DeepEqual(result.TODOs, want) {
+		t.Fatalf("Collect() TODOs = %#v, expected %#v", result.TODOs, want)
+	}
+}
+
 func TestCollectCustomMarkerDetection(t *testing.T) {
 	t.Parallel()
 

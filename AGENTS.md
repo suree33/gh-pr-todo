@@ -34,3 +34,9 @@ This is a GitHub CLI extension (`gh pr-todo`) that extracts TODO/FIXME/HACK/NOTE
 - Use the `contextual-commit` skill when creating commits.
 - Prefer writing commits and pull requests in English.
 - When creating a PR, always fill out the PR body using `.github/PULL_REQUEST_TEMPLATE.md` as the template.
+
+## PR Author / Review
+
+- Open pull requests under the default Devin/bot author (`devin-ai-integration[bot]`); do not open them as the repository owner or pass the owner's user id as `author_user_id`.
+- Request review from `@Suree33` on every PR. `CODEOWNERS` already names `@Suree33`; Devin Review and other bot checks do not replace that human review.
+- Do not merge until `@Suree33` has approved, unless they explicitly instruct otherwise for that PR.

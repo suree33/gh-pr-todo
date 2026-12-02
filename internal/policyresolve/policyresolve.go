@@ -102,7 +102,7 @@ func loadConfig(fetcher config.RemoteConfigFetcher, opts Options) (config.Config
 			return config.Config{}, fmt.Errorf("remote config fetcher is required")
 		}
 
-		remoteCfg, err := config.LoadRemote(fetcher, opts.Target.Repo, opts.Target.PR)
+		remoteCfg, err := config.LoadRemote(fetcher)
 		if err != nil {
 			return config.Config{}, err
 		}

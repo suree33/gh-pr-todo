@@ -19,20 +19,17 @@ type stubFetcher struct {
 	diffErr    error
 	files      map[string][]byte
 	filesErr   error
-	gotRepo    string
-	gotPR      string
 	gotPaths   []string
 	diffCalls  int
 	filesCalls int
 }
 
-func (s *stubFetcher) FetchDiff(repo, pr string) (string, string, error) {
+func (s *stubFetcher) FetchDiff() (string, string, error) {
 	s.diffCalls++
-	s.gotRepo, s.gotPR = repo, pr
 	return s.diff, "", s.diffErr
 }
 
-func (s *stubFetcher) FetchFilesAtPRHead(repo, pr string, paths []string) (map[string][]byte, error) {
+func (s *stubFetcher) FetchFilesAtPRHead(paths []string) (map[string][]byte, error) {
 	s.filesCalls++
 	s.gotPaths = append([]string(nil), paths...)
 	return s.files, s.filesErr
@@ -183,7 +180,7 @@ func TestRunMain(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var gotErr error
 			out, stdout, gotStderr := captureAll(t, func(out, errOut io.Writer) {
-				_, gotErr = runMain(tt.fetcher, "o/r", "1", tt.groupBy, false, todotype.DefaultPolicy(), out, errOut)
+				_, gotErr = runMain(tt.fetcher, tt.groupBy, false, todotype.DefaultPolicy(), out, errOut)
 			})
 
 			if tt.wantErr != "" {
@@ -207,9 +204,6 @@ func TestRunMain(t *testing.T) {
 			if stdout != "" {
 				t.Fatalf("runMain() unexpected os.Stdout write = %q", stdout)
 			}
-			if tt.fetcher.gotRepo != "o/r" || tt.fetcher.gotPR != "1" {
-				t.Fatalf("fetcher received repo=%q pr=%q, expected o/r and 1", tt.fetcher.gotRepo, tt.fetcher.gotPR)
-			}
 		})
 	}
 }
@@ -229,7 +223,7 @@ func TestRunCount(t *testing.T) {
 		fetcher := &stubFetcher{diffErr: errors.New("boom")}
 		var err error
 		out, stdout, stderr := captureAll(t, func(out, errOut io.Writer) {
-			_, err = runCount(fetcher, "", "", todotype.DefaultPolicy(), out, errOut)
+			_, err = runCount(fetcher, todotype.DefaultPolicy(), out, errOut)
 		})
 		if err == nil || err.Error() != "boom" {
 			t.Fatalf("runCount() error = %v, expected boom", err)
@@ -247,7 +241,7 @@ func TestRunCount(t *testing.T) {
 		}
 		var err error
 		out, stdout, stderr := captureAll(t, func(out, errOut io.Writer) {
-			_, err = runCount(fetcher, "o/r", "1", todotype.DefaultPolicy(), out, errOut)
+			_, err = runCount(fetcher, todotype.DefaultPolicy(), out, errOut)
 		})
 		if err != nil {
 			t.Fatalf("runCount() unexpected error = %v", err)
@@ -255,9 +249,6 @@ func TestRunCount(t *testing.T) {
 		assertSilentChannels(t, "runCount()", stdout, stderr)
 		if strings.TrimSpace(out) != "1" {
 			t.Fatalf("runCount() output = %q, expected %q", out, "1")
-		}
-		if fetcher.gotRepo != "o/r" || fetcher.gotPR != "1" {
-			t.Fatalf("fetcher received repo=%q pr=%q, expected o/r and 1", fetcher.gotRepo, fetcher.gotPR)
 		}
 	})
 }
@@ -267,7 +258,7 @@ func TestRunNameOnly(t *testing.T) {
 		fetcher := &stubFetcher{diffErr: errors.New("boom")}
 		var err error
 		out, stdout, stderr := captureAll(t, func(out, errOut io.Writer) {
-			_, err = runNameOnly(fetcher, "", "", false, todotype.DefaultPolicy(), out, errOut)
+			_, err = runNameOnly(fetcher, false, todotype.DefaultPolicy(), out, errOut)
 		})
 		if err == nil || err.Error() != "boom" {
 			t.Fatalf("runNameOnly() error = %v, expected boom", err)
@@ -285,7 +276,7 @@ func TestRunNameOnly(t *testing.T) {
 		}
 		var err error
 		out, stdout, stderr := captureAll(t, func(out, errOut io.Writer) {
-			_, err = runNameOnly(fetcher, "o/r", "1", false, todotype.DefaultPolicy(), out, errOut)
+			_, err = runNameOnly(fetcher, false, todotype.DefaultPolicy(), out, errOut)
 		})
 		if err != nil {
 			t.Fatalf("runNameOnly() unexpected error = %v", err)
@@ -294,16 +285,13 @@ func TestRunNameOnly(t *testing.T) {
 		if strings.TrimSpace(out) != "foo.go" {
 			t.Fatalf("runNameOnly() output = %q, expected %q", out, "foo.go")
 		}
-		if fetcher.gotRepo != "o/r" || fetcher.gotPR != "1" {
-			t.Fatalf("fetcher received repo=%q pr=%q, expected o/r and 1", fetcher.gotRepo, fetcher.gotPR)
-		}
 	})
 
 	t.Run("no TODOs prints nothing", func(t *testing.T) {
 		fetcher := &stubFetcher{diff: "", files: map[string][]byte{}}
 		var err error
 		out, stdout, stderr := captureAll(t, func(out, errOut io.Writer) {
-			_, err = runNameOnly(fetcher, "", "", false, todotype.DefaultPolicy(), out, errOut)
+			_, err = runNameOnly(fetcher, false, todotype.DefaultPolicy(), out, errOut)
 		})
 		if err != nil {
 			t.Fatalf("runNameOnly() unexpected error = %v", err)
@@ -320,7 +308,7 @@ func TestRunJSON(t *testing.T) {
 		fetcher := &stubFetcher{diffErr: errors.New("boom")}
 		var err error
 		out, stdout, stderr := captureAll(t, func(out, errOut io.Writer) {
-			_, err = runJSON(fetcher, "", "", todotype.DefaultPolicy(), out, errOut)
+			_, err = runJSON(fetcher, todotype.DefaultPolicy(), out, errOut)
 		})
 		if err == nil || err.Error() != "boom" {
 			t.Fatalf("runJSON() error = %v, expected boom", err)
@@ -339,7 +327,7 @@ func TestRunJSON(t *testing.T) {
 		var result runResult
 		var err error
 		out, stdout, stderr := captureAll(t, func(out, errOut io.Writer) {
-			result, err = runJSON(fetcher, "o/r", "1", todotype.DefaultPolicy(), out, errOut)
+			result, err = runJSON(fetcher, todotype.DefaultPolicy(), out, errOut)
 		})
 		if err != nil {
 			t.Fatalf("runJSON() unexpected error = %v", err)
@@ -370,7 +358,7 @@ func TestRunJSON(t *testing.T) {
 		fetcher := &stubFetcher{diff: "", files: map[string][]byte{}}
 		var err error
 		out, _, _ := captureAll(t, func(out, errOut io.Writer) {
-			_, err = runJSON(fetcher, "", "", todotype.DefaultPolicy(), out, errOut)
+			_, err = runJSON(fetcher, todotype.DefaultPolicy(), out, errOut)
 		})
 		if err != nil {
 			t.Fatalf("runJSON() unexpected error = %v", err)
@@ -389,7 +377,7 @@ func TestRunJSON(t *testing.T) {
 		}
 		var err error
 		out, _, _ := captureAll(t, func(out, errOut io.Writer) {
-			_, err = runJSON(fetcher, "o/r", "1", todotype.DefaultPolicy(), out, errOut)
+			_, err = runJSON(fetcher, todotype.DefaultPolicy(), out, errOut)
 		})
 		if err != nil {
 			t.Fatalf("runJSON() unexpected error = %v", err)
@@ -666,7 +654,7 @@ func TestRunFunctionsEmitWorkflowCommands(t *testing.T) {
 
 	t.Run("runMain emits when gha=true", func(t *testing.T) {
 		out, _, _ := captureAll(t, func(out, errOut io.Writer) {
-			_, _ = runMain(fetcher, "o/r", "1", groupByNone, true, todotype.DefaultPolicy(), out, errOut)
+			_, _ = runMain(fetcher, groupByNone, true, todotype.DefaultPolicy(), out, errOut)
 		})
 		if !strings.Contains(out, wantLine) {
 			t.Fatalf("runMain(gha=true) output = %q, expected to contain %q", out, wantLine)
@@ -675,7 +663,7 @@ func TestRunFunctionsEmitWorkflowCommands(t *testing.T) {
 
 	t.Run("runMain does not emit when gha=false", func(t *testing.T) {
 		out, _, _ := captureAll(t, func(out, errOut io.Writer) {
-			_, _ = runMain(fetcher, "o/r", "1", groupByNone, false, todotype.DefaultPolicy(), out, errOut)
+			_, _ = runMain(fetcher, groupByNone, false, todotype.DefaultPolicy(), out, errOut)
 		})
 		if strings.Contains(out, "::notice ") || strings.Contains(out, "::warning ") || strings.Contains(out, "::error ") {
 			t.Fatalf("runMain(gha=false) unexpectedly emitted workflow command: %q", out)
@@ -685,7 +673,7 @@ func TestRunFunctionsEmitWorkflowCommands(t *testing.T) {
 	t.Run("runCount stdout stays plain", func(t *testing.T) {
 		t.Setenv("GITHUB_ACTIONS", "true")
 		out, _, _ := captureAll(t, func(out, errOut io.Writer) {
-			_, _ = runCount(fetcher, "o/r", "1", todotype.DefaultPolicy(), out, errOut)
+			_, _ = runCount(fetcher, todotype.DefaultPolicy(), out, errOut)
 		})
 		if strings.Contains(out, "::notice") || strings.Contains(out, "::warning") || strings.Contains(out, "::error") {
 			t.Fatalf("runCount must not emit workflow commands; got %q", out)
@@ -695,7 +683,7 @@ func TestRunFunctionsEmitWorkflowCommands(t *testing.T) {
 	t.Run("runNameOnly stdout stays plain", func(t *testing.T) {
 		t.Setenv("GITHUB_ACTIONS", "true")
 		out, _, _ := captureAll(t, func(out, errOut io.Writer) {
-			_, _ = runNameOnly(fetcher, "o/r", "1", true, todotype.DefaultPolicy(), out, errOut)
+			_, _ = runNameOnly(fetcher, true, todotype.DefaultPolicy(), out, errOut)
 		})
 		if strings.Contains(out, "::notice") || strings.Contains(out, "::warning") || strings.Contains(out, "::error") {
 			t.Fatalf("runNameOnly must not emit workflow commands; got %q", out)
@@ -705,7 +693,7 @@ func TestRunFunctionsEmitWorkflowCommands(t *testing.T) {
 	t.Run("runJSON stdout stays machine-readable", func(t *testing.T) {
 		t.Setenv("GITHUB_ACTIONS", "true")
 		out, _, _ := captureAll(t, func(out, errOut io.Writer) {
-			_, _ = runJSON(fetcher, "o/r", "1", todotype.DefaultPolicy(), out, errOut)
+			_, _ = runJSON(fetcher, todotype.DefaultPolicy(), out, errOut)
 		})
 		if strings.Contains(out, "::notice") || strings.Contains(out, "::warning") || strings.Contains(out, "::error") {
 			t.Fatalf("runJSON must not emit workflow commands; got %q", out)
@@ -802,7 +790,7 @@ index 0000000..1111111 100644
 			var result runResult
 			var gotErr error
 			_, _, _ = captureAll(t, func(out, errOut io.Writer) {
-				result, gotErr = runMain(tt.fetcher, "o/r", "1", groupByNone, false, todotype.DefaultPolicy(), out, errOut)
+				result, gotErr = runMain(tt.fetcher, groupByNone, false, todotype.DefaultPolicy(), out, errOut)
 			})
 			if gotErr != nil {
 				t.Fatalf("runMain() unexpected error = %v", gotErr)
@@ -819,7 +807,7 @@ index 0000000..1111111 100644
 			var result runResult
 			var gotErr error
 			_, _, _ = captureAll(t, func(out, errOut io.Writer) {
-				result, gotErr = runCount(tt.fetcher, "o/r", "1", todotype.DefaultPolicy(), out, errOut)
+				result, gotErr = runCount(tt.fetcher, todotype.DefaultPolicy(), out, errOut)
 			})
 			if gotErr != nil {
 				t.Fatalf("runCount() unexpected error = %v", gotErr)
@@ -836,7 +824,7 @@ index 0000000..1111111 100644
 			var result runResult
 			var gotErr error
 			_, _, _ = captureAll(t, func(out, errOut io.Writer) {
-				result, gotErr = runNameOnly(tt.fetcher, "o/r", "1", false, todotype.DefaultPolicy(), out, errOut)
+				result, gotErr = runNameOnly(tt.fetcher, false, todotype.DefaultPolicy(), out, errOut)
 			})
 			if gotErr != nil {
 				t.Fatalf("runNameOnly() unexpected error = %v", gotErr)
@@ -867,7 +855,7 @@ func TestRunFunctionsReturnZeroOnError(t *testing.T) {
 		var result runResult
 		var gotErr error
 		_, _, _ = captureAll(t, func(out, errOut io.Writer) {
-			result, gotErr = runMain(fetcher, "", "", groupByNone, false, todotype.DefaultPolicy(), out, errOut)
+			result, gotErr = runMain(fetcher, groupByNone, false, todotype.DefaultPolicy(), out, errOut)
 		})
 		if gotErr == nil {
 			t.Fatalf("runMain() expected error, got nil")
@@ -880,7 +868,7 @@ func TestRunFunctionsReturnZeroOnError(t *testing.T) {
 		var result runResult
 		var gotErr error
 		_, _, _ = captureAll(t, func(out, errOut io.Writer) {
-			result, gotErr = runCount(fetcher, "", "", todotype.DefaultPolicy(), out, errOut)
+			result, gotErr = runCount(fetcher, todotype.DefaultPolicy(), out, errOut)
 		})
 		if gotErr == nil {
 			t.Fatalf("runCount() expected error, got nil")
@@ -893,7 +881,7 @@ func TestRunFunctionsReturnZeroOnError(t *testing.T) {
 		var result runResult
 		var gotErr error
 		_, _, _ = captureAll(t, func(out, errOut io.Writer) {
-			result, gotErr = runNameOnly(fetcher, "", "", false, todotype.DefaultPolicy(), out, errOut)
+			result, gotErr = runNameOnly(fetcher, false, todotype.DefaultPolicy(), out, errOut)
 		})
 		if gotErr == nil {
 			t.Fatalf("runNameOnly() expected error, got nil")
@@ -937,7 +925,7 @@ func TestIgnoredPathsExcludeFromOutput(t *testing.T) {
 		var result runResult
 		var err error
 		out, _, _ := captureAll(t, func(out, errOut io.Writer) {
-			result, err = runMain(fetcher, "o/r", "1", groupByNone, false, policy, out, errOut)
+			result, err = runMain(fetcher, groupByNone, false, policy, out, errOut)
 		})
 		if err != nil {
 			t.Fatalf("runMain() unexpected error: %v", err)
@@ -959,7 +947,7 @@ func TestIgnoredPathsExcludeFromOutput(t *testing.T) {
 		var result runResult
 		var err error
 		out, _, _ := captureAll(t, func(out, errOut io.Writer) {
-			result, err = runCount(fetcher, "o/r", "1", policy, out, errOut)
+			result, err = runCount(fetcher, policy, out, errOut)
 		})
 		if err != nil {
 			t.Fatalf("runCount() unexpected error: %v", err)
@@ -975,7 +963,7 @@ func TestIgnoredPathsExcludeFromOutput(t *testing.T) {
 	t.Run("--name-only excludes ignored paths", func(t *testing.T) {
 		var err error
 		out, _, _ := captureAll(t, func(out, errOut io.Writer) {
-			_, err = runNameOnly(fetcher, "o/r", "1", false, policy, out, errOut)
+			_, err = runNameOnly(fetcher, false, policy, out, errOut)
 		})
 		if err != nil {
 			t.Fatalf("runNameOnly() unexpected error: %v", err)
@@ -988,7 +976,7 @@ func TestIgnoredPathsExcludeFromOutput(t *testing.T) {
 	t.Run("group-by file excludes ignored paths", func(t *testing.T) {
 		var err error
 		out, _, _ := captureAll(t, func(out, errOut io.Writer) {
-			_, err = runMain(fetcher, "o/r", "1", groupByFile, false, policy, out, errOut)
+			_, err = runMain(fetcher, groupByFile, false, policy, out, errOut)
 		})
 		if err != nil {
 			t.Fatalf("runMain() unexpected error: %v", err)
@@ -1007,7 +995,7 @@ func TestIgnoredPathsExcludeFromOutput(t *testing.T) {
 		var result runResult
 		var err error
 		out, _, _ := captureAll(t, func(out, errOut io.Writer) {
-			result, err = runJSON(fetcher, "o/r", "1", policy, out, errOut)
+			result, err = runJSON(fetcher, policy, out, errOut)
 		})
 		if err != nil {
 			t.Fatalf("runJSON() unexpected error: %v", err)
@@ -1036,7 +1024,7 @@ func TestIgnoredPathsExcludeFromOutput(t *testing.T) {
 	t.Run("workflow annotations exclude ignored paths", func(t *testing.T) {
 		var err error
 		out, _, _ := captureAll(t, func(out, errOut io.Writer) {
-			_, err = runMain(fetcher, "o/r", "1", groupByNone, true, policy, out, errOut)
+			_, err = runMain(fetcher, groupByNone, true, policy, out, errOut)
 		})
 		if err != nil {
 			t.Fatalf("runMain() unexpected error: %v", err)
@@ -1357,7 +1345,7 @@ func TestSeverityOverrideAffectsCIFailCount(t *testing.T) {
 		var result runResult
 		var err error
 		_, _, _ = captureAll(t, func(out, errOut io.Writer) {
-			result, err = runMain(fetcher, "o/r", "1", groupByNone, false, todotype.DefaultPolicy(), out, errOut)
+			result, err = runMain(fetcher, groupByNone, false, todotype.DefaultPolicy(), out, errOut)
 		})
 		if err != nil {
 			t.Fatalf("runMain() unexpected error = %v", err)
@@ -1373,7 +1361,7 @@ func TestSeverityOverrideAffectsCIFailCount(t *testing.T) {
 		var result runResult
 		var err error
 		_, _, _ = captureAll(t, func(out, errOut io.Writer) {
-			result, err = runMain(fetcher, "o/r", "1", groupByNone, false, policy, out, errOut)
+			result, err = runMain(fetcher, groupByNone, false, policy, out, errOut)
 		})
 		if err != nil {
 			t.Fatalf("runMain() unexpected error = %v", err)
@@ -1387,7 +1375,7 @@ func TestSeverityOverrideAffectsCIFailCount(t *testing.T) {
 
 		var countResult runResult
 		countOut, countStdout, countStderr := captureAll(t, func(out, errOut io.Writer) {
-			countResult, err = runCount(fetcher, "o/r", "1", policy, out, errOut)
+			countResult, err = runCount(fetcher, policy, out, errOut)
 		})
 		if err != nil {
 			t.Fatalf("runCount() unexpected error = %v", err)
@@ -1402,7 +1390,7 @@ func TestSeverityOverrideAffectsCIFailCount(t *testing.T) {
 
 		var nameOnlyResult runResult
 		nameOnlyOut, nameOnlyStdout, nameOnlyStderr := captureAll(t, func(out, errOut io.Writer) {
-			nameOnlyResult, err = runNameOnly(fetcher, "o/r", "1", false, policy, out, errOut)
+			nameOnlyResult, err = runNameOnly(fetcher, false, policy, out, errOut)
 		})
 		if err != nil {
 			t.Fatalf("runNameOnly() unexpected error = %v", err)
@@ -1421,7 +1409,7 @@ func TestSeverityOverrideAffectsCIFailCount(t *testing.T) {
 		var result runResult
 		var err error
 		_, _, _ = captureAll(t, func(out, errOut io.Writer) {
-			result, err = runMain(fetcher, "o/r", "1", groupByNone, false, policy, out, errOut)
+			result, err = runMain(fetcher, groupByNone, false, policy, out, errOut)
 		})
 		if err != nil {
 			t.Fatalf("runMain() unexpected error = %v", err)
@@ -1442,7 +1430,7 @@ func TestSeverityOverrideAffectsCIFailCount(t *testing.T) {
 		var result runResult
 		var err error
 		_, _, _ = captureAll(t, func(out, errOut io.Writer) {
-			result, err = runMain(fetcher, "o/r", "1", groupByNone, false, policy, out, errOut)
+			result, err = runMain(fetcher, groupByNone, false, policy, out, errOut)
 		})
 		if err != nil {
 			t.Fatalf("runMain() unexpected error = %v", err)
@@ -1465,7 +1453,7 @@ func TestSeverityOverrideAffectsWorkflowAnnotation(t *testing.T) {
 	t.Run("TODO overridden to warning → ::warning annotation", func(t *testing.T) {
 		policy := todotype.DefaultPolicy().WithSeverity("TODO", todotype.SeverityWarning)
 		out, _, _ := captureAll(t, func(out, errOut io.Writer) {
-			_, _ = runMain(fetcher, "o/r", "1", groupByNone, true, policy, out, errOut)
+			_, _ = runMain(fetcher, groupByNone, true, policy, out, errOut)
 		})
 		wantLine := "::warning file=foo.go,line=2,title=TODO::// TODO: add bar"
 		if !strings.Contains(out, wantLine) {
@@ -1479,7 +1467,7 @@ func TestSeverityOverrideAffectsWorkflowAnnotation(t *testing.T) {
 	t.Run("TODO overridden to error → ::error annotation", func(t *testing.T) {
 		policy := todotype.DefaultPolicy().WithSeverity("TODO", todotype.SeverityError)
 		out, _, _ := captureAll(t, func(out, errOut io.Writer) {
-			_, _ = runMain(fetcher, "o/r", "1", groupByNone, true, policy, out, errOut)
+			_, _ = runMain(fetcher, groupByNone, true, policy, out, errOut)
 		})
 		wantLine := "::error file=foo.go,line=2,title=TODO::// TODO: add bar"
 		if !strings.Contains(out, wantLine) {
@@ -1591,7 +1579,7 @@ func TestIgnoredTypesExcludeFromOutput(t *testing.T) {
 		var result runResult
 		var err error
 		out, _, _ := captureAll(t, func(out, errOut io.Writer) {
-			result, err = runMain(mixedFetcher, "o/r", "1", groupByNone, false, ignoreNOTE, out, errOut)
+			result, err = runMain(mixedFetcher, groupByNone, false, ignoreNOTE, out, errOut)
 		})
 		if err != nil {
 			t.Fatalf("runMain() unexpected error: %v", err)
@@ -1611,7 +1599,7 @@ func TestIgnoredTypesExcludeFromOutput(t *testing.T) {
 		var result runResult
 		var err error
 		out, _, _ := captureAll(t, func(out, errOut io.Writer) {
-			result, err = runCount(mixedFetcher, "o/r", "1", ignoreNOTE, out, errOut)
+			result, err = runCount(mixedFetcher, ignoreNOTE, out, errOut)
 		})
 		if err != nil {
 			t.Fatalf("runCount() unexpected error: %v", err)
@@ -1628,7 +1616,7 @@ func TestIgnoredTypesExcludeFromOutput(t *testing.T) {
 		// Both markers are in foo.go, so file should still appear
 		var err error
 		out, _, _ := captureAll(t, func(out, errOut io.Writer) {
-			_, err = runNameOnly(mixedFetcher, "o/r", "1", false, ignoreNOTE, out, errOut)
+			_, err = runNameOnly(mixedFetcher, false, ignoreNOTE, out, errOut)
 		})
 		if err != nil {
 			t.Fatalf("runNameOnly() unexpected error: %v", err)
@@ -1642,7 +1630,7 @@ func TestIgnoredTypesExcludeFromOutput(t *testing.T) {
 		var result runResult
 		var err error
 		out, _, _ := captureAll(t, func(out, errOut io.Writer) {
-			result, err = runMain(mixedFetcher, "o/r", "1", groupByType, false, ignoreNOTE, out, errOut)
+			result, err = runMain(mixedFetcher, groupByType, false, ignoreNOTE, out, errOut)
 		})
 		if err != nil {
 			t.Fatalf("runMain() unexpected error: %v", err)
@@ -1661,7 +1649,7 @@ func TestIgnoredTypesExcludeFromOutput(t *testing.T) {
 	t.Run("workflow annotations exclude ignored NOTE", func(t *testing.T) {
 		var err error
 		out, _, _ := captureAll(t, func(out, errOut io.Writer) {
-			_, err = runMain(mixedFetcher, "o/r", "1", groupByNone, true, ignoreNOTE, out, errOut)
+			_, err = runMain(mixedFetcher, groupByNone, true, ignoreNOTE, out, errOut)
 		})
 		if err != nil {
 			t.Fatalf("runMain() unexpected error: %v", err)
@@ -1680,7 +1668,7 @@ func TestIgnoredTypesExcludeFromOutput(t *testing.T) {
 		var result runResult
 		var err error
 		_, _, _ = captureAll(t, func(out, errOut io.Writer) {
-			result, err = runMain(mixedFetcher, "o/r", "1", groupByNone, false, policy, out, errOut)
+			result, err = runMain(mixedFetcher, groupByNone, false, policy, out, errOut)
 		})
 		if err != nil {
 			t.Fatalf("runMain() unexpected error: %v", err)

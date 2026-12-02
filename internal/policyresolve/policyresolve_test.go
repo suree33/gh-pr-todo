@@ -16,7 +16,7 @@ type fakeFetcher struct {
 	fileContents map[string]map[string][]byte
 }
 
-func (f *fakeFetcher) FetchRemoteConfigRefs(repo, pr string) (config.RemoteConfigRefs, error) {
+func (f *fakeFetcher) FetchRemoteConfigRefs() (config.RemoteConfigRefs, error) {
 	return f.refs, nil
 }
 
@@ -103,6 +103,7 @@ func TestResolve(t *testing.T) {
 				DefaultBranchRef: "main",
 				DefaultRepo:      "owner/repo",
 				BaseBranchRef:    "release",
+				BaseRefOid:       "base123",
 				BaseRepo:         "owner/repo",
 				HeadRefOid:       "abc123",
 				HeadRepo:         "fork/repo",
@@ -111,7 +112,7 @@ func TestResolve(t *testing.T) {
 				"owner/repo:main": {
 					".github/gh-pr-todo.yml": []byte("severity:\n  warning:\n    - BUG\n"),
 				},
-				"owner/repo:release": {
+				"owner/repo:base123": {
 					".github/gh-pr-todo.yml": []byte("severity:\n  warning:\n    - FIXME\n"),
 				},
 				"fork/repo:abc123": {

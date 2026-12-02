@@ -763,7 +763,7 @@ func TestTodoRegex(t *testing.T) {
 	re := compileMarkerRegex([]string{"TODO", "FIXME", "HACK", "NOTE", "XXX", "BUG"})
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			normalized := normalizeCommentLines(tt.input, unknownFileCommentSyntax)
+			normalized := normalizeCommentLines(tt.input, genericCommentSyntax)
 			matches := re.FindStringSubmatch(normalized[0])
 			if tt.matches {
 				if len(matches) < 2 {

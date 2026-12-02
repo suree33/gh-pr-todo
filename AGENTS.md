@@ -32,7 +32,7 @@ This is a GitHub CLI extension (`gh pr-todo`) that extracts TODO/FIXME/HACK/NOTE
 ## Parallel PR Integration
 
 - Before parallel PRs that touch the same layer or overlapping files are started, the person or session coordinating the work writes the planned merge order and names one integration owner for the group in each ticket or task prompt. Do not start overlapping PRs in parallel while either is undecided.
-- The integration owner resolves cross-PR conflicts, coordinates retargeting, and decides when CI and QA must be rerun. Other PR owners report blockers to the integration owner and coordinate changes to the shared overlap instead of resolving cross-PR conflicts on their own.
+- The integration owner resolves cross-PR conflicts, coordinates retargeting, and tracks validation for the final head. Other PR owners report blockers to the integration owner and coordinate changes to the shared overlap instead of resolving cross-PR conflicts on their own.
 - When dependent work must start before its base PR merges, open it as a stacked PR based on the base PR's branch. Otherwise, wait for the base PR to merge before starting the dependent work.
 - When a stacked base branch changes, merge the base branch into the dependent PR branch. When a stacked base PR merges, retarget the dependent PR to `main`, merge `origin/main` into it, resolve conflicts, and rerun CI and any required QA before treating prior evidence as valid.
 - Bring `main` into a PR branch with a merge commit (`git merge origin/main`). Do not rebase or force-push.

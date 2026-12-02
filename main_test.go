@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -14,21 +15,25 @@ import (
 )
 
 type stubFetcher struct {
-	diff     string
-	diffErr  error
-	files    map[string][]byte
-	filesErr error
-	gotRepo  string
-	gotPR    string
-	gotPaths []string
+	diff       string
+	diffErr    error
+	files      map[string][]byte
+	filesErr   error
+	gotRepo    string
+	gotPR      string
+	gotPaths   []string
+	diffCalls  int
+	filesCalls int
 }
 
 func (s *stubFetcher) FetchDiff(repo, pr string) (string, string, error) {
+	s.diffCalls++
 	s.gotRepo, s.gotPR = repo, pr
 	return s.diff, "", s.diffErr
 }
 
 func (s *stubFetcher) FetchFilesAtPRHead(repo, pr string, paths []string) (map[string][]byte, error) {
+	s.filesCalls++
 	s.gotPaths = append([]string(nil), paths...)
 	return s.files, s.filesErr
 }
@@ -396,6 +401,135 @@ func TestRunJSON(t *testing.T) {
 			t.Fatalf("runJSON() emitted human-readable output: %q", out)
 		}
 	})
+}
+
+func TestRunScanAndOutputWritesJSONFileFromOneScan(t *testing.T) {
+	wantJSON := `{
+  "count": 1,
+  "todos": [
+    {
+      "type": "TODO",
+      "severity": "notice",
+      "path": "foo.go",
+      "line": 2,
+      "comment": "// TODO: add bar"
+    }
+  ]
+}
+`
+	tests := []struct {
+		name         string
+		options      func(path string) cliOptions
+		gha          bool
+		wantOut      string
+		wantOutParts []string
+	}{
+		{
+			name: "default human output keeps stdout and writes JSON file",
+			options: func(path string) cliOptions {
+				return cliOptions{jsonFile: path}
+			},
+			wantOutParts: []string{"Found 1 TODO-style comment(s)", "foo.go:2", "// TODO: add bar"},
+		},
+		{
+			name: "GitHub Actions output keeps annotations and writes JSON file",
+			options: func(path string) cliOptions {
+				return cliOptions{jsonFile: path}
+			},
+			gha:          true,
+			wantOutParts: []string{"Found 1 TODO-style comment(s)", "::notice file=foo.go,line=2,title=TODO::// TODO: add bar"},
+		},
+		{
+			name: "count output keeps stdout and writes JSON file",
+			options: func(path string) cliOptions {
+				return cliOptions{isCount: true, jsonFile: path}
+			},
+			wantOut: "1\n",
+		},
+		{
+			name: "name-only output keeps stdout and writes JSON file",
+			options: func(path string) cliOptions {
+				return cliOptions{nameOnly: true, jsonFile: path}
+			},
+			wantOut: "foo.go\n",
+		},
+		{
+			name: "json output writes matching stdout and file",
+			options: func(path string) cliOptions {
+				return cliOptions{isJSON: true, jsonFile: path}
+			},
+			wantOut: wantJSON,
+		},
+		{
+			name: "json-file does not change output precedence",
+			options: func(path string) cliOptions {
+				return cliOptions{nameOnly: true, isCount: true, isJSON: true, jsonFile: path}
+			},
+			wantOut: "foo.go\n",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			jsonPath := filepath.Join(t.TempDir(), "scan.json")
+			fetcher := &stubFetcher{
+				diff:  sampleDiff,
+				files: map[string][]byte{"foo.go": []byte("package foo\n// TODO: add bar\n")},
+			}
+			var result runResult
+			var err error
+			out, stdout, stderr := captureAll(t, func(out, errOut io.Writer) {
+				result, err = runScanAndOutput(fetcher, tt.options(jsonPath), tt.gha, todotype.DefaultPolicy(), out, errOut)
+			})
+			if err != nil {
+				t.Fatalf("runScanAndOutput() unexpected error = %v", err)
+			}
+			assertSilentChannels(t, "runScanAndOutput()", stdout, stderr)
+			if fetcher.diffCalls != 1 || fetcher.filesCalls != 1 {
+				t.Fatalf("scan calls = (%d diff, %d files), want (1, 1)", fetcher.diffCalls, fetcher.filesCalls)
+			}
+			if tt.wantOut != "" && out != tt.wantOut {
+				t.Fatalf("stdout output = %q, want %q", out, tt.wantOut)
+			}
+			for _, want := range tt.wantOutParts {
+				if !strings.Contains(out, want) {
+					t.Fatalf("stdout output = %q, expected to contain %q", out, want)
+				}
+			}
+			data, err := os.ReadFile(jsonPath)
+			if err != nil {
+				t.Fatalf("os.ReadFile() error = %v", err)
+			}
+			if string(data) != wantJSON {
+				t.Fatalf("JSON file mismatch\n--- want ---\n%s\n--- got ---\n%s", wantJSON, data)
+			}
+			if len(result.todos) != 1 || result.totalCount != 1 {
+				t.Fatalf("run result has %d findings and count %d, want 1 and 1", len(result.todos), result.totalCount)
+			}
+		})
+	}
+}
+
+func TestRunScanAndOutputReturnsJSONFileError(t *testing.T) {
+	jsonPath := filepath.Join(t.TempDir(), "missing", "scan.json")
+	fetcher := &stubFetcher{
+		diff:  sampleDiff,
+		files: map[string][]byte{"foo.go": []byte("package foo\n// TODO: add bar\n")},
+	}
+	var err error
+	out, stdout, stderr := captureAll(t, func(out, errOut io.Writer) {
+		_, err = runScanAndOutput(fetcher, cliOptions{isCount: true, jsonFile: jsonPath}, false, todotype.DefaultPolicy(), out, errOut)
+	})
+	if err == nil || !strings.Contains(err.Error(), "creating JSON output file") {
+		t.Fatalf("runScanAndOutput() error = %v, expected creating JSON output file", err)
+	}
+	assertSilentChannels(t, "runScanAndOutput()", stdout, stderr)
+	if out != "1\n" {
+		t.Fatalf("stdout output = %q, want count output before file error", out)
+	}
+	if fetcher.diffCalls != 1 || fetcher.filesCalls != 1 {
+		t.Fatalf("scan calls = (%d diff, %d files), want (1, 1)", fetcher.diffCalls, fetcher.filesCalls)
+	}
 }
 
 func TestSelectOutputMode(t *testing.T) {
@@ -985,11 +1119,12 @@ func TestPrintUsage(t *testing.T) {
 		isJSON   bool
 		isHelp   bool
 		noCIFail bool
+		jsonFile string
 		grouping = groupByNone
 		sevFlag  = newSeverityFlag()
 		ignFlag  = newIgnoreFlag()
 	)
-	registerFlags(fs, &repo, &nameOnly, &isCount, &isJSON, &isHelp, &noCIFail, &grouping, sevFlag, ignFlag, newIgnorePathFlag())
+	registerFlags(fs, &repo, &nameOnly, &isCount, &isJSON, &jsonFile, &isHelp, &noCIFail, &grouping, sevFlag, ignFlag, newIgnorePathFlag())
 
 	var buf bytes.Buffer
 	printUsageTo(&buf, fs)
@@ -1014,6 +1149,9 @@ func TestPrintUsage(t *testing.T) {
 		"--count",
 		"Display machine-readable JSON output",
 		"--json",
+		"Write machine-readable JSON to PATH in addition to the selected stdout output",
+		"--json-file",
+		"--json-file PATH is additive",
 		"--help",
 		"--group-by",
 		"--severity",
@@ -1604,6 +1742,7 @@ func TestParseCLIArgs(t *testing.T) {
 		wantPR         string
 		wantCount      bool
 		wantJSON       bool
+		wantJSONFile   string
 	}{
 		{
 			name:         "explicit --help writes usage to stdout",
@@ -1714,6 +1853,26 @@ func TestParseCLIArgs(t *testing.T) {
 			wantJSON:     true,
 		},
 		{
+			name:         "valid --json-file parses cleanly",
+			args:         []string{"--json-file", "result.json", "123"},
+			wantCode:     0,
+			wantDone:     false,
+			wantOutEmpty: true,
+			wantErrEmpty: true,
+			wantPR:       "123",
+			wantJSONFile: "result.json",
+		},
+		{
+			name:         "empty --json-file path fails parsing",
+			args:         []string{"--json-file=", "123"},
+			wantCode:     1,
+			wantDone:     true,
+			wantOutEmpty: true,
+			wantErrContain: []string{
+				"invalid --json-file: file path is empty",
+			},
+		},
+		{
 			name:         "valid no arguments parses cleanly",
 			args:         nil,
 			wantCode:     0,
@@ -1762,6 +1921,9 @@ func TestParseCLIArgs(t *testing.T) {
 				}
 				if opts.isJSON != tt.wantJSON {
 					t.Fatalf("opts.isJSON = %v, want %v", opts.isJSON, tt.wantJSON)
+				}
+				if opts.jsonFile != tt.wantJSONFile {
+					t.Fatalf("opts.jsonFile = %q, want %q", opts.jsonFile, tt.wantJSONFile)
 				}
 			}
 		})

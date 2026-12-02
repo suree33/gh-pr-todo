@@ -64,6 +64,9 @@ gh pr-todo -c
 # Display machine-readable JSON output
 gh pr-todo --json
 
+# Print normal output and write the JSON result to a file from the same scan
+gh pr-todo --json-file todo-result.json
+
 # Group TODO-style comments by file (or type)
 gh pr-todo --group-by file
 
@@ -86,6 +89,7 @@ gh pr-todo --ignore-path 'vendor/**' --ignore-path '**/*.generated.go'
 - `--name-only`: Display only names of the files containing TODO-style comments. If both `--name-only` and `--count` are specified, `--name-only` takes precedence
 - `-c, --count`: Display only the number of TODO-style comments
 - `--json`: Display machine-readable JSON with a fixed schema. If multiple machine-readable flags are specified, `--name-only` takes precedence over `--count`, and `--count` takes precedence over `--json`
+- `--json-file PATH`: Write the same fixed JSON schema to `PATH` in addition to the selected stdout output, using one scan. This is additive and does not change output-mode precedence; an existing file is overwritten
 - `--severity LEVEL=TYPE[,TYPE...]`: Override severity for one or more TODO types; repeatable, whitespace-tolerant, and last assignment wins for duplicate types
 - `--ignore TYPE[,TYPE...]`: Ignore specified marker types; repeatable, case-insensitive, whitespace-tolerant. Ignored types are not detected or reported in any mode, including annotations and CI failure counts
 - `--ignore-path PATTERN`: Ignore files matching a repository-relative glob pattern; repeatable. Each value is one literal pattern (commas are not separators), extends configured `ignore_paths`, and affects all output modes, annotations, and CI failure counts
@@ -199,6 +203,7 @@ The `ignore` config key lists marker types to exclude entirely from detection. I
 - `--count`
 - `--name-only`
 - `--json`
+- `--json-file`
 - `--group-by file` or `--group-by type`
 - GitHub Actions annotations
 - CI failure counts
@@ -232,6 +237,8 @@ The `ignore_paths` config key lists repository-relative glob patterns for files 
 - Default output
 - `--count`
 - `--name-only`
+- `--json`
+- `--json-file`
 - `--group-by file` or `--group-by type`
 - GitHub Actions annotations
 - CI failure counts
@@ -295,6 +302,18 @@ Workflow commands are only emitted in the default mode. The machine-readable mod
 
 `--json` writes a fixed machine-readable schema to stdout. JSON mode does not print spinners, colors, workflow annotations, or other human-oriented output to stdout; warnings and errors may still be written to stderr.
 
+`--json-file PATH` writes the same schema to a file while stdout keeps the selected output mode. This allows one scan to produce both the normal user-facing output and the machine-readable result:
+
+```bash
+# Human-readable stdout plus JSON in todo-result.json
+gh pr-todo 123 --json-file todo-result.json
+
+# Count on stdout plus JSON in todo-result.json
+gh pr-todo 123 --count --json-file todo-result.json
+```
+
+The file is overwritten if it already exists. `--json-file` does not change output-mode precedence: `--name-only` still takes precedence over `--count`, and `--count` over `--json` for stdout.
+
 ```bash
 gh pr-todo 123 --json
 ```
@@ -335,7 +354,7 @@ An empty result keeps the same shape:
 }
 ```
 
-If multiple machine-readable flags are specified, `--name-only` takes precedence over `--count`, and `--count` takes precedence over `--json`. `--group-by` only applies to the default human-readable output. Field selection, `--jq`, and `--template` are intentionally not part of the initial interface.
+If multiple machine-readable flags are specified, `--name-only` takes precedence over `--count`, and `--count` takes precedence over `--json`. `--group-by` only applies to the default human-readable stdout output; the `--json-file` schema is unaffected. Field selection, `--jq`, and `--template` are intentionally not part of the initial interface.
 
 ### Example Output
 

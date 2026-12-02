@@ -55,11 +55,12 @@ func (g groupBy) outputGrouping() output.Grouping {
 	}
 }
 
-func registerFlags(fs *pflag.FlagSet, repo *string, nameOnly, isCount, isJSON, isHelp, noCIFail *bool, groupBy *groupBy, sevFlag *severityFlag, ignoreFlag *ignoreFlag, ignorePathFlag *ignorePathFlag) {
+func registerFlags(fs *pflag.FlagSet, repo *string, nameOnly, isCount, isJSON *bool, jsonFile *string, isHelp, noCIFail *bool, groupBy *groupBy, sevFlag *severityFlag, ignoreFlag *ignoreFlag, ignorePathFlag *ignorePathFlag) {
 	fs.StringVarP(repo, "repo", "R", "", "Select another repository using the [HOST/]OWNER/REPO format; requires a PR number, URL, or branch argument")
 	fs.BoolVar(nameOnly, "name-only", false, "Display only names of the files containing TODO-style comments; takes precedence over --count")
 	fs.BoolVarP(isCount, "count", "c", false, "Display only the number of TODO-style comments")
 	fs.BoolVar(isJSON, "json", false, "Display machine-readable JSON output")
+	fs.StringVar(jsonFile, "json-file", "", "Write machine-readable JSON to PATH in addition to the selected stdout output")
 	fs.BoolVarP(isHelp, "help", "h", false, "Display help information")
 	fs.BoolVar(noCIFail, "no-ci-fail", false, "Disable non-zero exit when error-level TODOs are found in CI")
 	fs.Var(groupBy, "group-by", "Group TODO-style comments by: \"file\" or \"type\"")
@@ -122,17 +123,7 @@ func execute(args []string, in io.Reader, out, errOut io.Writer) int {
 	}
 
 	gha := isGitHubActions()
-	var result runResult
-	switch selectOutputMode(opts) {
-	case outputModeJSON:
-		result, err = runJSON(fetcher, opts.repo, opts.pr, policy, out, errOut)
-	case outputModeNameOnly:
-		result, err = runNameOnly(fetcher, opts.repo, opts.pr, gha, policy, out, errOut)
-	case outputModeCount:
-		result, err = runCount(fetcher, opts.repo, opts.pr, policy, out, errOut)
-	default:
-		result, err = runMain(fetcher, opts.repo, opts.pr, opts.groupBy, gha, policy, out, errOut)
-	}
+	result, err := runScanAndOutput(fetcher, opts, gha, policy, out, errOut)
 	if err != nil {
 		fmt.Fprintln(errOut, err)
 	}
@@ -167,6 +158,7 @@ type cliOptions struct {
 	nameOnly    bool
 	isCount     bool
 	isJSON      bool
+	jsonFile    string
 	noCIFail    bool
 	groupBy     groupBy
 	sevFlag     *severityFlag
@@ -187,7 +179,7 @@ func parseCLIArgs(args []string, out, errOut io.Writer) (cliOptions, int, bool) 
 		ignPathFlag: newIgnorePathFlag(),
 	}
 	var isHelp bool
-	registerFlags(fs, &opts.repo, &opts.nameOnly, &opts.isCount, &opts.isJSON, &isHelp, &opts.noCIFail, &opts.groupBy, opts.sevFlag, opts.ignFlag, opts.ignPathFlag)
+	registerFlags(fs, &opts.repo, &opts.nameOnly, &opts.isCount, &opts.isJSON, &opts.jsonFile, &isHelp, &opts.noCIFail, &opts.groupBy, opts.sevFlag, opts.ignFlag, opts.ignPathFlag)
 
 	if err := fs.Parse(args); err != nil {
 		fmt.Fprintln(errOut, err)
@@ -197,6 +189,10 @@ func parseCLIArgs(args []string, out, errOut io.Writer) (cliOptions, int, bool) 
 	if isHelp {
 		printUsageTo(out, fs)
 		return cliOptions{}, 0, true
+	}
+	if fs.Changed("json-file") && opts.jsonFile == "" {
+		fmt.Fprintln(errOut, "invalid --json-file: file path is empty")
+		return cliOptions{}, 1, true
 	}
 
 	posArgs := fs.Args()
@@ -219,8 +215,9 @@ func parseCLIArgs(args []string, out, errOut io.Writer) (cliOptions, int, bool) 
 	return opts, 0, false
 }
 
-// runResult groups the total TODO count and the CI-failing count from a run.
+// runResult groups the scan findings and counts from a run.
 type runResult struct {
+	todos          []types.TODO
 	totalCount     int
 	ciFailingCount int
 }
@@ -344,6 +341,7 @@ func (f *ignorePathFlag) Type() string { return "ignore-path" }
 // newRunResult computes a runResult from a TODO slice using the given policy.
 func newRunResult(todos []types.TODO, policy todotype.Policy) runResult {
 	return runResult{
+		todos:          todos,
 		totalCount:     len(todos),
 		ciFailingCount: policy.CountCIFailing(todos),
 	}
@@ -412,7 +410,8 @@ func printUsageTo(w io.Writer, fs *pflag.FlagSet) {
 	fmt.Fprintf(w, "%s\n", output.Bold("OUTPUT MODES"))
 	fmt.Fprintf(w, "  %s\n", "If multiple machine-readable flags are specified, --name-only takes precedence")
 	fmt.Fprintf(w, "  %s\n", "over --count, and --count takes precedence over --json. --group-by only applies")
-	fmt.Fprintf(w, "  %s\n\n", "to the default human-readable output.")
+	fmt.Fprintf(w, "  %s\n", "to the default human-readable output. --json-file PATH is additive: it writes")
+	fmt.Fprintf(w, "  %s\n\n", "the JSON schema to PATH while stdout keeps the selected output mode.")
 	fmt.Fprintf(w, "%s\n", output.Bold("SEVERITY OVERRIDES"))
 	fmt.Fprintf(w, "  %s\n", "Use --severity LEVEL=TYPE[,TYPE...] to override severities.")
 	fmt.Fprintf(w, "  %s\n", "Affects workflow annotation levels and CI exits for error-level types.")
@@ -470,6 +469,46 @@ func reportWarnings(w io.Writer, warnings []string) {
 	for _, warning := range warnings {
 		fmt.Fprintln(w, warning)
 	}
+}
+
+func writeJSONFile(path string, todos []types.TODO, policy todotype.Policy) error {
+	file, err := os.Create(path)
+	if err != nil {
+		return fmt.Errorf("creating JSON output file %q: %w", path, err)
+	}
+	writeErr := output.WriteJSON(file, todos, policy)
+	closeErr := file.Close()
+	if writeErr != nil {
+		return fmt.Errorf("writing JSON output file %q: %w", path, writeErr)
+	}
+	if closeErr != nil {
+		return fmt.Errorf("closing JSON output file %q: %w", path, closeErr)
+	}
+	return nil
+}
+
+func runScanAndOutput(source scan.Source, opts cliOptions, gha bool, policy todotype.Policy, out, errOut io.Writer) (runResult, error) {
+	var result runResult
+	var err error
+	switch selectOutputMode(opts) {
+	case outputModeJSON:
+		result, err = runJSON(source, opts.repo, opts.pr, policy, out, errOut)
+	case outputModeNameOnly:
+		result, err = runNameOnly(source, opts.repo, opts.pr, gha, policy, out, errOut)
+	case outputModeCount:
+		result, err = runCount(source, opts.repo, opts.pr, policy, out, errOut)
+	default:
+		result, err = runMain(source, opts.repo, opts.pr, opts.groupBy, gha, policy, out, errOut)
+	}
+	if err != nil {
+		return result, err
+	}
+	if opts.jsonFile != "" {
+		if err := writeJSONFile(opts.jsonFile, result.todos, policy); err != nil {
+			return result, err
+		}
+	}
+	return result, nil
 }
 
 func runMain(source scan.Source, repo, pr string, grouping groupBy, gha bool, policy todotype.Policy, out, errOut io.Writer) (runResult, error) {

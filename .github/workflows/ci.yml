@@ -45,7 +45,14 @@ jobs:
 
     steps:
       - *checkout
-      - *setup-go
+
+      - name: Setup Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.mod
+            .github/go-build-cache-key
 
       - parallel:
           - name: Build darwin-amd64

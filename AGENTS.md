@@ -29,6 +29,10 @@ This is a GitHub CLI extension (`gh pr-todo`) that extracts TODO/FIXME/HACK/NOTE
 - Tests: table-driven with `t.Run`, use `reflect.DeepEqual` for struct comparison.
 - Naming: exported types in `pkg/types/`, unexported helpers in `internal/`.
 
+## Pull Request CI
+
+- Use the `ci-green` skill when checking, rerunning, or reporting PR CI status.
+
 ## Commits / PR Style
 
 - Use the `contextual-commit` skill when creating commits.

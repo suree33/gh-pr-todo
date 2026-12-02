@@ -14,8 +14,69 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Suree33/gh-pr-todo/internal/config"
 	"github.com/cli/go-gh/v2/pkg/api"
 )
+
+const (
+	testBaseSHA = "1111111111111111111111111111111111111111"
+	testHeadSHA = "2222222222222222222222222222222222222222"
+)
+
+func testPRMetaJSON(headRepo string) string {
+	return fmt.Sprintf(`{"baseRefName":"main","baseRefOid":%q,"headRefOid":%q,"headRepository":{"nameWithOwner":%q}}`, testBaseSHA, testHeadSHA, headRepo)
+}
+
+func testRepoMetaJSON(nameWithOwner, rawURL string) string {
+	return fmt.Sprintf(`{"defaultBranchRef":{"name":"main"},"nameWithOwner":%q,"url":%q}`, nameWithOwner, rawURL)
+}
+
+func buffers(stdout, stderr string, err error) (bytes.Buffer, bytes.Buffer, error) {
+	return *bytes.NewBufferString(stdout), *bytes.NewBufferString(stderr), err
+}
+
+func staticSnapshotExec(prJSON, repoJSON string) Option {
+	return WithExec(func(args ...string) (bytes.Buffer, bytes.Buffer, error) {
+		if len(args) > 0 {
+			switch args[0] {
+			case "pr":
+				return buffers(prJSON, "", nil)
+			case "repo":
+				return buffers(repoJSON, "", nil)
+			}
+		}
+		return buffers("", "", fmt.Errorf("unexpected gh call %v", args))
+	})
+}
+
+func recordingSnapshotExec(calls *[][]string, prJSON, repoJSON, apiOut, apiErrOut string, apiErr error) Option {
+	return WithExec(func(args ...string) (bytes.Buffer, bytes.Buffer, error) {
+		*calls = append(*calls, append([]string(nil), args...))
+		if len(args) == 0 {
+			return buffers("", "", fmt.Errorf("unexpected empty gh call"))
+		}
+		switch args[0] {
+		case "pr":
+			return buffers(prJSON, "", nil)
+		case "repo":
+			return buffers(repoJSON, "", nil)
+		case "api":
+			return buffers(apiOut, apiErrOut, apiErr)
+		default:
+			return buffers("", "", fmt.Errorf("unexpected gh call %v", args))
+		}
+	})
+}
+
+func countExecCalls(calls [][]string, prefix string) int {
+	count := 0
+	for _, call := range calls {
+		if len(call) > 0 && call[0] == prefix {
+			count++
+		}
+	}
+	return count
+}
 
 func TestNewClient(t *testing.T) {
 	t.Parallel()
@@ -133,117 +194,29 @@ func restHTTPError(status int, message string) error {
 	return &api.HTTPError{StatusCode: status, Message: message}
 }
 
-func TestFetchDiff(t *testing.T) {
-	t.Parallel()
-	tests := []struct {
-		name        string
-		repo        string
-		pr          string
-		stdout      string
-		stderr      string
-		execErr     error
-		wantOut     string
-		wantErr     string
-		wantWarning string
-		wantArgs    []string
-	}{
-		{
-			name:     "success without repo or pr",
-			stdout:   "diff --git a/x b/x\n",
-			wantOut:  "diff --git a/x b/x\n",
-			wantArgs: []string{"pr", "diff"},
-		},
-		{
-			name:     "success with repo and pr",
-			repo:     "owner/repo",
-			pr:       "42",
-			stdout:   "diff body",
-			wantOut:  "diff body",
-			wantArgs: []string{"pr", "diff", "-R", "owner/repo", "42"},
-		},
-		{
-			name:    "error with stderr message",
-			stderr:  "  bad credentials  ",
-			execErr: errors.New("exit 1"),
-			wantErr: "bad credentials",
-		},
-		{
-			name:    "error with empty stderr falls back to err",
-			execErr: errors.New("exit 1"),
-			wantErr: "exit 1",
-		},
-		{
-			name:        "stderr warning printed on success",
-			stdout:      "ok",
-			stderr:      "deprecation notice",
-			wantOut:     "ok",
-			wantWarning: "deprecation notice",
-			wantArgs:    []string{"pr", "diff"},
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			var gotArgs []string
-			execOption := WithExec(func(args ...string) (bytes.Buffer, bytes.Buffer, error) {
-				gotArgs = args
-				return *bytes.NewBufferString(tt.stdout), *bytes.NewBufferString(tt.stderr), tt.execErr
-			})
-
-			c := NewClient(execOption)
-			got, gotWarning, gotErr := c.FetchDiff(tt.repo, tt.pr)
-
-			if tt.wantErr != "" {
-				if gotErr == nil {
-					t.Fatalf("FetchDiff() error = nil, expected %q", tt.wantErr)
-				}
-				if gotErr.Error() != tt.wantErr {
-					t.Fatalf("FetchDiff() error = %q, expected %q", gotErr.Error(), tt.wantErr)
-				}
-				if gotWarning != "" {
-					t.Fatalf("warning = %q, expected empty on error path", gotWarning)
-				}
-				return
-			}
-			if gotErr != nil {
-				t.Fatalf("FetchDiff() unexpected error = %v", gotErr)
-			}
-			if got != tt.wantOut {
-				t.Fatalf("FetchDiff() = %q, expected %q", got, tt.wantOut)
-			}
-			if tt.wantArgs != nil && !reflect.DeepEqual(gotArgs, tt.wantArgs) {
-				t.Fatalf("ghExec args = %v, expected %v", gotArgs, tt.wantArgs)
-			}
-			if gotWarning != tt.wantWarning {
-				t.Fatalf("warning = %q, expected %q", gotWarning, tt.wantWarning)
-			}
-		})
-	}
-}
-
-func TestFetchRemoteConfigRefs(t *testing.T) {
+func TestSnapshotRemoteConfigRefs(t *testing.T) {
 	t.Parallel()
 	var calls [][]string
-	execOption := WithExec(func(args ...string) (bytes.Buffer, bytes.Buffer, error) {
-		copied := append([]string(nil), args...)
-		calls = append(calls, copied)
-		switch len(calls) {
-		case 1:
-			return *bytes.NewBufferString(`{"defaultBranchRef":{"name":"main"},"nameWithOwner":"owner/repo"}`), bytes.Buffer{}, nil
-		case 2:
-			return *bytes.NewBufferString(`{"baseRefName":"release","headRefOid":"abc123","headRepository":{"nameWithOwner":"fork/repo"}}`), bytes.Buffer{}, nil
-		default:
-			return bytes.Buffer{}, bytes.Buffer{}, errors.New("unexpected call")
-		}
-	})
+	prJSON := testPRMetaJSON("fork/repo")
+	repoJSON := testRepoMetaJSON("owner/repo", "https://github.example.com/owner/repo")
+	execOption := recordingSnapshotExec(&calls, prJSON, repoJSON, "", "", nil)
 
-	refs, err := NewClient(execOption).FetchRemoteConfigRefs("github.example.com/owner/repo", "42")
+	snapshot := NewClient(execOption).NewSnapshot("github.example.com/owner/repo", "42")
+	refs, err := snapshot.FetchRemoteConfigRefs()
 	if err != nil {
 		t.Fatalf("FetchRemoteConfigRefs() unexpected error: %v", err)
 	}
+	again, err := snapshot.FetchRemoteConfigRefs()
+	if err != nil {
+		t.Fatalf("FetchRemoteConfigRefs() second call unexpected error: %v", err)
+	}
+	if !reflect.DeepEqual(again, refs) {
+		t.Fatalf("FetchRemoteConfigRefs() second refs = %+v, expected %+v", again, refs)
+	}
+
 	wantCalls := [][]string{
-		{"repo", "view", "github.example.com/owner/repo", "--json", "defaultBranchRef,nameWithOwner"},
-		{"pr", "view", "--json", "baseRefName,headRefOid,headRepository,headRepositoryOwner", "-R", "github.example.com/owner/repo", "42"},
+		{"pr", "view", "--json", "baseRefName,baseRefOid,headRefOid,headRepository,headRepositoryOwner", "-R", "github.example.com/owner/repo", "42"},
+		{"repo", "view", "github.example.com/owner/repo", "--json", "defaultBranchRef,nameWithOwner,url"},
 	}
 	if !reflect.DeepEqual(calls, wantCalls) {
 		t.Fatalf("ghExec calls = %v, expected %v", calls, wantCalls)
@@ -251,30 +224,297 @@ func TestFetchRemoteConfigRefs(t *testing.T) {
 	if refs.DefaultRepo != "github.example.com/owner/repo" || refs.BaseRepo != "github.example.com/owner/repo" || refs.HeadRepo != "github.example.com/fork/repo" {
 		t.Fatalf("refs repos = default %q base %q head %q", refs.DefaultRepo, refs.BaseRepo, refs.HeadRepo)
 	}
-	if refs.DefaultBranchRef != "main" || refs.BaseBranchRef != "release" || refs.HeadRefOid != "abc123" {
+	if refs.DefaultBranchRef != "main" || refs.BaseRefOid != testBaseSHA || refs.HeadRefOid != testHeadSHA {
 		t.Fatalf("refs = %+v", refs)
 	}
 }
 
-func TestFetchRemoteConfigRefsOlderGH(t *testing.T) {
+func TestSnapshotRemoteConfigRefsOlderGH(t *testing.T) {
 	t.Parallel()
-	execOption := WithExec(func(args ...string) (bytes.Buffer, bytes.Buffer, error) {
-		switch args[0] {
-		case "repo":
-			return *bytes.NewBufferString(`{"defaultBranchRef":{"name":"main"},"nameWithOwner":"owner/repo"}`), bytes.Buffer{}, nil
-		case "pr":
-			return *bytes.NewBufferString(`{"baseRefName":"main","headRefOid":"abc123","headRepository":{"id":"R_123","name":"repo"},"headRepositoryOwner":{"login":"fork"}}`), bytes.Buffer{}, nil
-		default:
-			return bytes.Buffer{}, bytes.Buffer{}, errors.New("unexpected call")
-		}
-	})
+	prJSON := fmt.Sprintf(`{"baseRefName":"main","baseRefOid":%q,"headRefOid":%q,"headRepository":{"id":"R_123","name":"repo"},"headRepositoryOwner":{"login":"fork"}}`, testBaseSHA, testHeadSHA)
+	repoJSON := testRepoMetaJSON("owner/repo", "https://github.example.com/owner/repo")
+	execOption := staticSnapshotExec(prJSON, repoJSON)
 
-	refs, err := NewClient(execOption).FetchRemoteConfigRefs("github.example.com/owner/repo", "42")
+	refs, err := NewClient(execOption).NewSnapshot("github.example.com/owner/repo", "42").FetchRemoteConfigRefs()
 	if err != nil {
 		t.Fatalf("FetchRemoteConfigRefs() unexpected error: %v", err)
 	}
-	if refs.HeadRepo != "github.example.com/fork/repo" || refs.HeadRefOid != "abc123" {
-		t.Fatalf("head repo = %q, head ref = %q; want github.example.com/fork/repo at abc123", refs.HeadRepo, refs.HeadRefOid)
+	if refs.HeadRepo != "github.example.com/fork/repo" || refs.HeadRefOid != testHeadSHA {
+		t.Fatalf("head repo = %q, head ref = %q; want github.example.com/fork/repo at %s", refs.HeadRepo, refs.HeadRefOid, testHeadSHA)
+	}
+}
+
+func TestSnapshotHost(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		repo    string
+		repoURL string
+		want    string
+	}{
+		{name: "host-qualified target wins", repo: "github.example.com/owner/repo", repoURL: "https://other.example.com/owner/repo", want: "github.example.com"},
+		{name: "repository URL supplies enterprise host", repoURL: "https://github.example.com/owner/repo", want: "github.example.com"},
+		{name: "github.com target normalizes to default host", repo: "github.com/owner/repo", want: ""},
+		{name: "github.com URL normalizes to default host", repoURL: "https://github.com/owner/repo", want: ""},
+		{name: "empty input stays default host", want: ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := snapshotHost(tt.repo, tt.repoURL); got != tt.want {
+				t.Fatalf("snapshotHost() = %q, expected %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestSnapshotMetadataErrors(t *testing.T) {
+	t.Parallel()
+	validPR := testPRMetaJSON("owner/repo")
+	validRepo := testRepoMetaJSON("owner/repo", "https://github.com/owner/repo")
+	tests := []struct {
+		name         string
+		exec         ExecFunc
+		wantContains string
+	}{
+		{
+			name: "returns pr view exec error",
+			exec: func(args ...string) (bytes.Buffer, bytes.Buffer, error) {
+				return buffers("", "", errors.New("boom"))
+			},
+			wantContains: "boom",
+		},
+		{
+			name: "invalid pr json",
+			exec: func(args ...string) (bytes.Buffer, bytes.Buffer, error) {
+				if args[0] == "pr" {
+					return buffers("not-json", "", nil)
+				}
+				return buffers(validRepo, "", nil)
+			},
+			wantContains: "invalid character",
+		},
+		{
+			name: "returns repo view exec error",
+			exec: func(args ...string) (bytes.Buffer, bytes.Buffer, error) {
+				if args[0] == "pr" {
+					return buffers(validPR, "", nil)
+				}
+				return buffers("", "", errors.New("repo boom"))
+			},
+			wantContains: "repo boom",
+		},
+		{
+			name: "invalid repo json",
+			exec: func(args ...string) (bytes.Buffer, bytes.Buffer, error) {
+				if args[0] == "pr" {
+					return buffers(validPR, "", nil)
+				}
+				return buffers("not-json", "", nil)
+			},
+			wantContains: "invalid character",
+		},
+		{
+			name: "empty meta reports missing head",
+			exec: func(args ...string) (bytes.Buffer, bytes.Buffer, error) {
+				if args[0] == "pr" {
+					return buffers(`{}`, "", nil)
+				}
+				return buffers(validRepo, "", nil)
+			},
+			wantContains: "could not determine PR head",
+		},
+		{
+			name: "missing base revision",
+			exec: func(args ...string) (bytes.Buffer, bytes.Buffer, error) {
+				if args[0] == "pr" {
+					return buffers(fmt.Sprintf(`{"headRefOid":%q,"headRepository":{"nameWithOwner":"owner/repo"}}`, testHeadSHA), "", nil)
+				}
+				return buffers(validRepo, "", nil)
+			},
+			wantContains: "could not determine PR base revision",
+		},
+		{
+			name: "missing base repository",
+			exec: func(args ...string) (bytes.Buffer, bytes.Buffer, error) {
+				if args[0] == "pr" {
+					return buffers(validPR, "", nil)
+				}
+				return buffers(`{"defaultBranchRef":{"name":"main"}}`, "", nil)
+			},
+			wantContains: "could not determine PR base repository",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			snapshot := NewClient(WithExec(tt.exec)).NewSnapshot("", "")
+			_, err := snapshot.FetchRemoteConfigRefs()
+			if err == nil || !strings.Contains(err.Error(), tt.wantContains) {
+				t.Fatalf("FetchRemoteConfigRefs() error = %v, expected to contain %q", err, tt.wantContains)
+			}
+		})
+	}
+}
+
+func TestSnapshotFetchDiff(t *testing.T) {
+	t.Parallel()
+	validPR := testPRMetaJSON("owner/repo")
+	validRepo := testRepoMetaJSON("owner/repo", "https://github.com/owner/repo")
+
+	t.Run("success fetches compare diff at pinned revisions", func(t *testing.T) {
+		t.Parallel()
+		var calls [][]string
+		execOption := recordingSnapshotExec(&calls, validPR, validRepo, "diff --git a/x b/x\n", "", nil)
+		got, warning, err := NewClient(execOption).NewSnapshot("", "").FetchDiff()
+		if err != nil {
+			t.Fatalf("FetchDiff() unexpected error = %v", err)
+		}
+		if got != "diff --git a/x b/x\n" {
+			t.Fatalf("FetchDiff() = %q", got)
+		}
+		if warning != "" {
+			t.Fatalf("FetchDiff() warning = %q, expected empty", warning)
+		}
+		wantAPI := []string{"api", "-H", "Accept: application/vnd.github.diff", "repos/owner/repo/compare/" + testBaseSHA + "..." + testHeadSHA}
+		if len(calls) != 3 || !reflect.DeepEqual(calls[2], wantAPI) {
+			t.Fatalf("gh calls = %v, expected third call %v", calls, wantAPI)
+		}
+	})
+
+	t.Run("enterprise host is used for compare API", func(t *testing.T) {
+		t.Parallel()
+		enterpriseRepo := testRepoMetaJSON("owner/repo", "https://github.example.com/owner/repo")
+		var calls [][]string
+		execOption := recordingSnapshotExec(&calls, validPR, enterpriseRepo, "diff", "", nil)
+		_, _, err := NewClient(execOption).NewSnapshot("github.example.com/owner/repo", "42").FetchDiff()
+		if err != nil {
+			t.Fatalf("FetchDiff() unexpected error = %v", err)
+		}
+		wantAPI := []string{"api", "--hostname", "github.example.com", "-H", "Accept: application/vnd.github.diff", "repos/owner/repo/compare/" + testBaseSHA + "..." + testHeadSHA}
+		if len(calls) != 3 || !reflect.DeepEqual(calls[2], wantAPI) {
+			t.Fatalf("gh calls = %v, expected third call %v", calls, wantAPI)
+		}
+	})
+
+	t.Run("error uses stderr message", func(t *testing.T) {
+		t.Parallel()
+		var calls [][]string
+		execOption := recordingSnapshotExec(&calls, validPR, validRepo, "", "  bad credentials  ", errors.New("exit 1"))
+		_, warning, err := NewClient(execOption).NewSnapshot("", "").FetchDiff()
+		if err == nil || err.Error() != "bad credentials" {
+			t.Fatalf("FetchDiff() error = %v, expected bad credentials", err)
+		}
+		if warning != "" {
+			t.Fatalf("FetchDiff() warning = %q, expected empty on error", warning)
+		}
+	})
+
+	t.Run("error with empty stderr falls back to exec error", func(t *testing.T) {
+		t.Parallel()
+		var calls [][]string
+		execOption := recordingSnapshotExec(&calls, validPR, validRepo, "", "", errors.New("exit 1"))
+		_, _, err := NewClient(execOption).NewSnapshot("", "").FetchDiff()
+		if err == nil || err.Error() != "exit 1" {
+			t.Fatalf("FetchDiff() error = %v, expected exit 1", err)
+		}
+	})
+
+	t.Run("stderr warning preserved on success", func(t *testing.T) {
+		t.Parallel()
+		var calls [][]string
+		execOption := recordingSnapshotExec(&calls, validPR, validRepo, "ok", "deprecation notice", nil)
+		got, warning, err := NewClient(execOption).NewSnapshot("", "").FetchDiff()
+		if err != nil {
+			t.Fatalf("FetchDiff() unexpected error = %v", err)
+		}
+		if got != "ok" || warning != "deprecation notice" {
+			t.Fatalf("FetchDiff() = %q warning %q, expected ok/deprecation notice", got, warning)
+		}
+	})
+
+	t.Run("snapshot metadata error is returned", func(t *testing.T) {
+		t.Parallel()
+		execOption := WithExec(func(args ...string) (bytes.Buffer, bytes.Buffer, error) {
+			return buffers("", "", errors.New("boom"))
+		})
+		_, _, err := NewClient(execOption).NewSnapshot("", "").FetchDiff()
+		if err == nil || err.Error() != "boom" {
+			t.Fatalf("FetchDiff() error = %v, expected boom", err)
+		}
+	})
+}
+
+func TestSnapshotSharesPinnedRevisions(t *testing.T) {
+	t.Parallel()
+	var calls [][]string
+	prJSON := testPRMetaJSON("fork/repo")
+	repoJSON := testRepoMetaJSON("owner/repo", "https://github.example.com/owner/repo")
+	execOption := recordingSnapshotExec(&calls, prJSON, repoJSON, "diff --git a/foo.go b/foo.go\n", "", nil)
+	rest := &fakeRESTClient{handler: func(method, path string) (*http.Response, error) {
+		if method != http.MethodGet {
+			t.Errorf("REST method = %q, expected %q", method, http.MethodGet)
+		}
+		if strings.HasSuffix(path, "/foo.go?ref="+testHeadSHA) {
+			response, _ := newRESTResponse([]byte("file contents"))
+			return response, nil
+		}
+		return nil, restHTTPError(http.StatusNotFound, "Not Found")
+	}}
+	var gotHosts []string
+	restOption := WithRESTClientFactory(func(host string) (RESTClient, error) {
+		gotHosts = append(gotHosts, host)
+		return rest, nil
+	})
+
+	client := NewClient(execOption, restOption)
+	snapshot := client.NewSnapshot("github.example.com/owner/repo", "42")
+	cfg, err := config.LoadRemote(snapshot)
+	if err != nil {
+		t.Fatalf("LoadRemote() unexpected error = %v", err)
+	}
+	if cfg.Found {
+		t.Fatal("LoadRemote() Found = true, expected false")
+	}
+	diffOutput, _, err := snapshot.FetchDiff()
+	if err != nil {
+		t.Fatalf("FetchDiff() unexpected error = %v", err)
+	}
+	if diffOutput == "" {
+		t.Fatal("FetchDiff() returned empty diff")
+	}
+	files, err := snapshot.FetchFilesAtPRHead([]string{"foo.go"})
+	if err != nil {
+		t.Fatalf("FetchFilesAtPRHead() unexpected error = %v", err)
+	}
+	if string(files["foo.go"]) != "file contents" {
+		t.Fatalf("foo.go contents = %q", files["foo.go"])
+	}
+
+	if got := countExecCalls(calls, "pr"); got != 1 {
+		t.Fatalf("pr metadata call count = %d, expected 1; calls=%v", got, calls)
+	}
+	if got := countExecCalls(calls, "repo"); got != 1 {
+		t.Fatalf("repo metadata call count = %d, expected 1; calls=%v", got, calls)
+	}
+	wantAPI := []string{"api", "--hostname", "github.example.com", "-H", "Accept: application/vnd.github.diff", "repos/owner/repo/compare/" + testBaseSHA + "..." + testHeadSHA}
+	if !reflect.DeepEqual(calls[len(calls)-1], wantAPI) {
+		t.Fatalf("compare call = %v, expected %v", calls[len(calls)-1], wantAPI)
+	}
+
+	requests := rest.requestsSnapshot()
+	wantRequests := []fakeRESTRequest{
+		{method: http.MethodGet, path: "repos/fork/repo/contents/.github/gh-pr-todo.yml?ref=" + testHeadSHA},
+		{method: http.MethodGet, path: "repos/fork/repo/contents/.gh-pr-todo.yml?ref=" + testHeadSHA},
+		{method: http.MethodGet, path: "repos/owner/repo/contents/.github/gh-pr-todo.yml?ref=" + testBaseSHA},
+		{method: http.MethodGet, path: "repos/owner/repo/contents/.gh-pr-todo.yml?ref=" + testBaseSHA},
+		{method: http.MethodGet, path: "repos/fork/repo/contents/foo.go?ref=" + testHeadSHA},
+	}
+	if !reflect.DeepEqual(requests, wantRequests) {
+		t.Fatalf("REST requests = %v, expected %v", requests, wantRequests)
+	}
+	if !reflect.DeepEqual(gotHosts, []string{"github.example.com"}) {
+		t.Fatalf("REST factory hosts = %v, expected [github.example.com]", gotHosts)
 	}
 }
 
@@ -384,14 +624,24 @@ func TestFetchFileAtRef(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("client construction error includes file context", func(t *testing.T) {
+		restOption := WithRESTClientFactory(func(string) (RESTClient, error) {
+			return nil, errors.New("factory boom")
+		})
+		_, _, err := NewClient(restOption).FetchFileAtRef("owner/repo", ".gh-pr-todo.yml", "main")
+		if err == nil || !strings.Contains(err.Error(), "factory boom") {
+			t.Fatalf("FetchFileAtRef() error = %v, expected factory boom", err)
+		}
+	})
 }
 
 func TestClientReusesOneRESTClientPerHost(t *testing.T) {
 	t.Parallel()
 
-	execOption := WithExec(func(args ...string) (bytes.Buffer, bytes.Buffer, error) {
-		return *bytes.NewBufferString(`{"headRefOid":"abc123","headRepository":{"nameWithOwner":"owner/repo"}}`), bytes.Buffer{}, nil
-	})
+	prJSON := testPRMetaJSON("owner/repo")
+	repoJSON := testRepoMetaJSON("owner/repo", "https://github.com/owner/repo")
+	execOption := staticSnapshotExec(prJSON, repoJSON)
 	rest := &fakeRESTClient{handler: func(method, path string) (*http.Response, error) {
 		if method != http.MethodGet {
 			t.Errorf("REST method = %q, expected %q", method, http.MethodGet)
@@ -405,13 +655,14 @@ func TestClientReusesOneRESTClientPerHost(t *testing.T) {
 		return rest, nil
 	})
 	client := NewClient(execOption, restOption)
+	snapshot := client.NewSnapshot("owner/repo", "42")
 
 	for i := 0; i < 2; i++ {
 		if _, found, err := client.FetchFileAtRef("owner/repo", ".gh-pr-todo.yml", "main"); err != nil || !found {
 			t.Fatalf("FetchFileAtRef() = found %v, err %v; expected found without error", found, err)
 		}
 	}
-	if _, err := client.FetchFilesAtPRHead("owner/repo", "42", []string{"foo.go"}); err != nil {
+	if _, err := snapshot.FetchFilesAtPRHead([]string{"foo.go"}); err != nil {
 		t.Fatalf("FetchFilesAtPRHead() unexpected error: %v", err)
 	}
 	if factoryCalls != 1 {
@@ -422,7 +673,7 @@ func TestClientReusesOneRESTClientPerHost(t *testing.T) {
 	}
 }
 
-func TestFetchFilesAtPRHeadEmptyPathsSkipsLookup(t *testing.T) {
+func TestSnapshotFetchFilesAtPRHeadEmptyPathsSkipsLookup(t *testing.T) {
 	t.Parallel()
 
 	execOption := WithExec(func(args ...string) (bytes.Buffer, bytes.Buffer, error) {
@@ -433,7 +684,7 @@ func TestFetchFilesAtPRHeadEmptyPathsSkipsLookup(t *testing.T) {
 		t.Fatalf("unexpected REST client construction for empty paths: %q", host)
 		return nil, nil
 	})
-	got, err := NewClient(execOption, restOption).FetchFilesAtPRHead("o/r", "1", nil)
+	got, err := NewClient(execOption, restOption).NewSnapshot("o/r", "1").FetchFilesAtPRHead(nil)
 	if err != nil {
 		t.Fatalf("FetchFilesAtPRHead() unexpected error = %v", err)
 	}
@@ -442,16 +693,17 @@ func TestFetchFilesAtPRHeadEmptyPathsSkipsLookup(t *testing.T) {
 	}
 }
 
-func TestFetchFilesAtPRHead(t *testing.T) {
+func TestSnapshotFetchFilesAtPRHead(t *testing.T) {
 	t.Parallel()
-	metaJSON := `{"headRefOid":"abc123","headRepository":{"nameWithOwner":"o/r"}}`
+	prJSON := testPRMetaJSON("o/r")
+	repoJSON := testRepoMetaJSON("o/r", "https://github.com/o/r")
 
 	t.Run("returns pr view exec error", func(t *testing.T) {
 		execOption := WithExec(func(args ...string) (bytes.Buffer, bytes.Buffer, error) {
 			return bytes.Buffer{}, bytes.Buffer{}, errors.New("boom")
 		})
 		c := NewClient(execOption)
-		got, err := c.FetchFilesAtPRHead("", "", []string{"foo.go"})
+		got, err := c.NewSnapshot("", "").FetchFilesAtPRHead([]string{"foo.go"})
 		if err == nil || err.Error() != "boom" {
 			t.Fatalf("expected boom error, got %v", err)
 		}
@@ -465,7 +717,7 @@ func TestFetchFilesAtPRHead(t *testing.T) {
 			return *bytes.NewBufferString("not-json"), bytes.Buffer{}, nil
 		})
 		c := NewClient(execOption)
-		_, err := c.FetchFilesAtPRHead("", "", []string{"foo.go"})
+		_, err := c.NewSnapshot("", "").FetchFilesAtPRHead([]string{"foo.go"})
 		if err == nil {
 			t.Fatal("expected json error, got nil")
 		}
@@ -473,27 +725,41 @@ func TestFetchFilesAtPRHead(t *testing.T) {
 
 	t.Run("empty meta", func(t *testing.T) {
 		execOption := WithExec(func(args ...string) (bytes.Buffer, bytes.Buffer, error) {
-			return *bytes.NewBufferString(`{}`), bytes.Buffer{}, nil
+			if args[0] == "pr" {
+				return *bytes.NewBufferString(`{}`), bytes.Buffer{}, nil
+			}
+			return *bytes.NewBufferString(repoJSON), bytes.Buffer{}, nil
 		})
 		c := NewClient(execOption)
-		_, err := c.FetchFilesAtPRHead("", "", []string{"foo.go"})
+		_, err := c.NewSnapshot("", "").FetchFilesAtPRHead([]string{"foo.go"})
 		if err == nil || err.Error() != "could not determine PR head" {
 			t.Fatalf("expected PR head error, got %v", err)
 		}
 	})
 
+	t.Run("rest client construction error", func(t *testing.T) {
+		execOption := staticSnapshotExec(prJSON, repoJSON)
+		restOption := WithRESTClientFactory(func(string) (RESTClient, error) {
+			return nil, errors.New("factory boom")
+		})
+		files, err := NewClient(execOption, restOption).NewSnapshot("o/r", "1").FetchFilesAtPRHead([]string{"foo.go"})
+		if err == nil || !strings.Contains(err.Error(), "factory boom") {
+			t.Fatalf("expected factory boom, got %v", err)
+		}
+		if len(files) != 0 {
+			t.Fatalf("expected no files, got %v", files)
+		}
+	})
+
 	t.Run("success with repo and pr", func(t *testing.T) {
 		var calls [][]string
-		execOption := WithExec(func(args ...string) (bytes.Buffer, bytes.Buffer, error) {
-			calls = append(calls, args)
-			return *bytes.NewBufferString(metaJSON), bytes.Buffer{}, nil
-		})
+		execOption := recordingSnapshotExec(&calls, prJSON, repoJSON, "", "", nil)
 		var gotHost string
 		client := &fakeRESTClient{handler: func(method, path string) (*http.Response, error) {
 			if method != http.MethodGet {
 				t.Errorf("REST method = %q, expected %q", method, http.MethodGet)
 			}
-			if path != "repos/o/r/contents/foo.go?ref=abc123" {
+			if path != "repos/o/r/contents/foo.go?ref="+testHeadSHA {
 				t.Errorf("REST path = %q", path)
 			}
 			response, _ := newRESTResponse([]byte("file contents"))
@@ -504,22 +770,22 @@ func TestFetchFilesAtPRHead(t *testing.T) {
 			return client, nil
 		})
 		c := NewClient(execOption, restOption)
-		got, err := c.FetchFilesAtPRHead("o/r", "1", []string{"foo.go"})
+		got, err := c.NewSnapshot("o/r", "1").FetchFilesAtPRHead([]string{"foo.go"})
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
 		if string(got["foo.go"]) != "file contents" {
 			t.Fatalf("got %v", got)
 		}
-		if len(calls) != 1 {
-			t.Fatalf("expected 1 ghExec call, got %d: %v", len(calls), calls)
+		wantCalls := [][]string{
+			{"pr", "view", "--json", "baseRefName,baseRefOid,headRefOid,headRepository,headRepositoryOwner", "-R", "o/r", "1"},
+			{"repo", "view", "o/r", "--json", "defaultBranchRef,nameWithOwner,url"},
 		}
-		expectedFirst := []string{"pr", "view", "--json", "headRefOid,headRepository,headRepositoryOwner", "-R", "o/r", "1"}
-		if !reflect.DeepEqual(calls[0], expectedFirst) {
-			t.Fatalf("first call args = %v, expected %v", calls[0], expectedFirst)
+		if !reflect.DeepEqual(calls, wantCalls) {
+			t.Fatalf("ghExec calls = %v, expected %v", calls, wantCalls)
 		}
 		requests := client.requestsSnapshot()
-		wantRequests := []fakeRESTRequest{{method: http.MethodGet, path: "repos/o/r/contents/foo.go?ref=abc123"}}
+		wantRequests := []fakeRESTRequest{{method: http.MethodGet, path: "repos/o/r/contents/foo.go?ref=" + testHeadSHA}}
 		if !reflect.DeepEqual(requests, wantRequests) {
 			t.Fatalf("REST requests = %v, expected %v", requests, wantRequests)
 		}
@@ -535,9 +801,7 @@ func TestFetchFilesAtPRHead(t *testing.T) {
 		}
 
 		var active, maxActive atomic.Int32
-		execOption := WithExec(func(args ...string) (bytes.Buffer, bytes.Buffer, error) {
-			return *bytes.NewBufferString(metaJSON), bytes.Buffer{}, nil
-		})
+		execOption := staticSnapshotExec(prJSON, repoJSON)
 		client := &fakeRESTClient{handler: func(method, path string) (*http.Response, error) {
 			if method != http.MethodGet {
 				t.Errorf("REST method = %q, expected %q", method, http.MethodGet)
@@ -561,7 +825,7 @@ func TestFetchFilesAtPRHead(t *testing.T) {
 			return client, nil
 		})
 
-		got, err := NewClient(execOption, restOption).FetchFilesAtPRHead("o/r", "1", paths)
+		got, err := NewClient(execOption, restOption).NewSnapshot("o/r", "1").FetchFilesAtPRHead(paths)
 		if err != nil {
 			t.Fatalf("FetchFilesAtPRHead() unexpected error: %v", err)
 		}
@@ -573,13 +837,10 @@ func TestFetchFilesAtPRHead(t *testing.T) {
 		}
 	})
 
-	t.Run("escapes changed file path and ref when fetching raw contents", func(t *testing.T) {
-		metaJSON := `{"headRefOid":"feature/sha","headRepository":{"nameWithOwner":"o/r"}}`
-		execOption := WithExec(func(args ...string) (bytes.Buffer, bytes.Buffer, error) {
-			return *bytes.NewBufferString(metaJSON), bytes.Buffer{}, nil
-		})
+	t.Run("escapes changed file path and uses enterprise host", func(t *testing.T) {
+		execOption := staticSnapshotExec(prJSON, testRepoMetaJSON("o/r", "https://github.example.com/o/r"))
 		client := &fakeRESTClient{handler: func(method, path string) (*http.Response, error) {
-			want := "repos/o/r/contents/.github/gh%20pr-todo.yml?ref=feature%2Fsha"
+			want := "repos/o/r/contents/.github/gh%20pr-todo.yml?ref=" + testHeadSHA
 			if path != want {
 				t.Errorf("REST path = %q, expected %q", path, want)
 			}
@@ -592,7 +853,7 @@ func TestFetchFilesAtPRHead(t *testing.T) {
 			return client, nil
 		})
 
-		got, err := NewClient(execOption, restOption).FetchFilesAtPRHead("github.example.com/o/r", "1", []string{".github/gh pr-todo.yml"})
+		got, err := NewClient(execOption, restOption).NewSnapshot("github.example.com/o/r", "1").FetchFilesAtPRHead([]string{".github/gh pr-todo.yml"})
 		if err != nil {
 			t.Fatalf("FetchFilesAtPRHead() unexpected error: %v", err)
 		}
@@ -602,17 +863,10 @@ func TestFetchFilesAtPRHead(t *testing.T) {
 		if gotHost != "github.example.com" {
 			t.Fatalf("REST host = %q, expected github.example.com", gotHost)
 		}
-		requests := client.requestsSnapshot()
-		want := []fakeRESTRequest{{method: http.MethodGet, path: "repos/o/r/contents/.github/gh%20pr-todo.yml?ref=feature%2Fsha"}}
-		if !reflect.DeepEqual(requests, want) {
-			t.Fatalf("REST requests = %v, expected %v", requests, want)
-		}
 	})
 
 	t.Run("partial failure returns error and partial files", func(t *testing.T) {
-		execOption := WithExec(func(args ...string) (bytes.Buffer, bytes.Buffer, error) {
-			return *bytes.NewBufferString(metaJSON), bytes.Buffer{}, nil
-		})
+		execOption := staticSnapshotExec(prJSON, repoJSON)
 		client := &fakeRESTClient{handler: func(method, path string) (*http.Response, error) {
 			if strings.Contains(path, "/foo.go?") {
 				response, _ := newRESTResponse([]byte("foo contents"))
@@ -627,7 +881,7 @@ func TestFetchFilesAtPRHead(t *testing.T) {
 			return client, nil
 		})
 		c := NewClient(execOption, restOption)
-		got, err := c.FetchFilesAtPRHead("", "", []string{"foo.go", "bar.go"})
+		got, err := c.NewSnapshot("", "").FetchFilesAtPRHead([]string{"foo.go", "bar.go"})
 		if err == nil || !strings.Contains(err.Error(), "failed to fetch 1") {
 			t.Fatalf("expected failed-to-fetch error, got %v", err)
 		}
@@ -647,9 +901,7 @@ func TestFetchFilesAtPRHead(t *testing.T) {
 	})
 
 	t.Run("multiple failures include each path and cause in diff order", func(t *testing.T) {
-		execOption := WithExec(func(args ...string) (bytes.Buffer, bytes.Buffer, error) {
-			return *bytes.NewBufferString(metaJSON), bytes.Buffer{}, nil
-		})
+		execOption := staticSnapshotExec(prJSON, repoJSON)
 		client := &fakeRESTClient{handler: func(method, path string) (*http.Response, error) {
 			if strings.Contains(path, "/foo.go?") {
 				return nil, restHTTPError(http.StatusUnauthorized, "bad credentials")
@@ -660,7 +912,7 @@ func TestFetchFilesAtPRHead(t *testing.T) {
 			return client, nil
 		})
 
-		got, err := NewClient(execOption, restOption).FetchFilesAtPRHead("", "", []string{"foo.go", "bar.go"})
+		got, err := NewClient(execOption, restOption).NewSnapshot("", "").FetchFilesAtPRHead([]string{"foo.go", "bar.go"})
 		if err == nil {
 			t.Fatal("expected failed-to-fetch error, got nil")
 		}
@@ -679,11 +931,11 @@ func TestFetchFilesAtPRHead(t *testing.T) {
 	})
 }
 
-func TestFetchFilesAtPRHeadOlderGH(t *testing.T) {
+func TestSnapshotFetchFilesAtPRHeadOlderGH(t *testing.T) {
 	t.Parallel()
-	execOption := WithExec(func(args ...string) (bytes.Buffer, bytes.Buffer, error) {
-		return *bytes.NewBufferString(`{"headRefOid":"abc123","headRepository":{"id":"R_123","name":"repo"},"headRepositoryOwner":{"login":"fork"}}`), bytes.Buffer{}, nil
-	})
+	prJSON := fmt.Sprintf(`{"baseRefName":"main","baseRefOid":%q,"headRefOid":%q,"headRepository":{"id":"R_123","name":"repo"},"headRepositoryOwner":{"login":"fork"}}`, testBaseSHA, testHeadSHA)
+	repoJSON := testRepoMetaJSON("owner/repo", "https://github.com/owner/repo")
+	execOption := staticSnapshotExec(prJSON, repoJSON)
 	client := &fakeRESTClient{handler: func(method, path string) (*http.Response, error) {
 		response, _ := newRESTResponse([]byte("file contents"))
 		return response, nil
@@ -692,14 +944,14 @@ func TestFetchFilesAtPRHeadOlderGH(t *testing.T) {
 		return client, nil
 	})
 
-	got, err := NewClient(execOption, restOption).FetchFilesAtPRHead("owner/repo", "42", []string{"foo.go"})
+	got, err := NewClient(execOption, restOption).NewSnapshot("owner/repo", "42").FetchFilesAtPRHead([]string{"foo.go"})
 	if err != nil {
 		t.Fatalf("FetchFilesAtPRHead() unexpected error: %v", err)
 	}
 	if string(got["foo.go"]) != "file contents" {
 		t.Fatalf("foo.go content = %q, want file contents", got["foo.go"])
 	}
-	wantRequests := []fakeRESTRequest{{method: http.MethodGet, path: "repos/fork/repo/contents/foo.go?ref=abc123"}}
+	wantRequests := []fakeRESTRequest{{method: http.MethodGet, path: "repos/fork/repo/contents/foo.go?ref=" + testHeadSHA}}
 	if requests := client.requestsSnapshot(); !reflect.DeepEqual(requests, wantRequests) {
 		t.Fatalf("REST requests = %v, expected %v", requests, wantRequests)
 	}

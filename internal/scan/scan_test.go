@@ -17,22 +17,16 @@ type stubSource struct {
 	diffErr          error
 	files            map[string][]byte
 	filesErr         error
-	gotRepoDiff      string
-	gotPRDiff        string
-	gotRepoFiles     string
-	gotPRFiles       string
 	gotPaths         []string
 	fetchFilesCalled bool
 }
 
-func (s *stubSource) FetchDiff(repo, pr string) (string, string, error) {
-	s.gotRepoDiff, s.gotPRDiff = repo, pr
+func (s *stubSource) FetchDiff() (string, string, error) {
 	return s.diff, s.diffWarning, s.diffErr
 }
 
-func (s *stubSource) FetchFilesAtPRHead(repo, pr string, paths []string) (map[string][]byte, error) {
+func (s *stubSource) FetchFilesAtPRHead(paths []string) (map[string][]byte, error) {
 	s.fetchFilesCalled = true
-	s.gotRepoFiles, s.gotPRFiles = repo, pr
 	s.gotPaths = append([]string(nil), paths...)
 	return s.files, s.filesErr
 }
@@ -63,7 +57,7 @@ func TestCollectFetchDiffError(t *testing.T) {
 
 	source := &stubSource{diffErr: errors.New("diff failed")}
 	reported := false
-	result, err := Collect(source, "o/r", "1", defaultScanPolicy(), ReportFunc(func(Result) {
+	result, err := Collect(source, defaultScanPolicy(), ReportFunc(func(Result) {
 		reported = true
 	}))
 	if err == nil || err.Error() != "diff failed" {
@@ -88,7 +82,7 @@ func TestCollectOrchestratesSourceDiffDetectAndReport(t *testing.T) {
 		files: map[string][]byte{"foo.go": []byte("package foo\n// TODO: add bar\n")},
 	}
 	var reported Result
-	result, err := Collect(source, "o/r", "1", defaultScanPolicy(), ReportFunc(func(r Result) {
+	result, err := Collect(source, defaultScanPolicy(), ReportFunc(func(r Result) {
 		reported = r
 	}))
 	if err != nil {
@@ -100,9 +94,6 @@ func TestCollectOrchestratesSourceDiffDetectAndReport(t *testing.T) {
 	}
 	if !reflect.DeepEqual(reported, result) {
 		t.Fatalf("reported result = %#v, expected %#v", reported, result)
-	}
-	if source.gotRepoDiff != "o/r" || source.gotPRDiff != "1" || source.gotRepoFiles != "o/r" || source.gotPRFiles != "1" {
-		t.Fatalf("source received diff repo/pr %q/%q and files repo/pr %q/%q", source.gotRepoDiff, source.gotPRDiff, source.gotRepoFiles, source.gotPRFiles)
 	}
 	if !reflect.DeepEqual(source.gotPaths, []string{"foo.go"}) {
 		t.Fatalf("content paths = %v, expected [foo.go]", source.gotPaths)
@@ -116,7 +107,7 @@ func TestCollectContentErrorReturnsWarningAndFallsBack(t *testing.T) {
 		diff:     sampleDiff,
 		filesErr: errors.New("contents failed"),
 	}
-	result, err := Collect(source, "o/r", "1", defaultScanPolicy(), nil)
+	result, err := Collect(source, defaultScanPolicy(), nil)
 	if err != nil {
 		t.Fatalf("Collect() unexpected error = %v", err)
 	}
@@ -133,7 +124,7 @@ func TestCollectDiffWarning(t *testing.T) {
 	t.Parallel()
 
 	source := &stubSource{diff: sampleDiff, diffWarning: "deprecation notice"}
-	result, err := Collect(source, "", "", defaultScanPolicy(), nil)
+	result, err := Collect(source, defaultScanPolicy(), nil)
 	if err != nil {
 		t.Fatalf("Collect() unexpected error = %v", err)
 	}
@@ -165,7 +156,7 @@ diff --git a/security.go b/security.go
 +// SECURITY: review
 `
 	source := &stubSource{diff: diffOutput, files: map[string][]byte{}}
-	_, err := Collect(source, "o/r", "1", scanPolicy("TODO", "SECURITY"), nil)
+	_, err := Collect(source, scanPolicy("TODO", "SECURITY"), nil)
 	if err != nil {
 		t.Fatalf("Collect() unexpected error = %v", err)
 	}
@@ -189,7 +180,7 @@ func TestCollectCustomMarkerDetection(t *testing.T) {
 		diff:  diffOutput,
 		files: map[string][]byte{"security.go": []byte("package security\n// SECURITY: review token handling\n")},
 	}
-	result, err := Collect(source, "o/r", "1", scanPolicy("TODO", "SECURITY"), nil)
+	result, err := Collect(source, scanPolicy("TODO", "SECURITY"), nil)
 	if err != nil {
 		t.Fatalf("Collect() unexpected error = %v", err)
 	}
@@ -210,7 +201,7 @@ func TestCollectWithoutCandidateMarkersPassesNoPaths(t *testing.T) {
 +# TODO: update setting
 `
 	source := &stubSource{diff: diffOutput, files: map[string][]byte{}}
-	result, err := Collect(source, "o/r", "1", defaultScanPolicy(), nil)
+	result, err := Collect(source, defaultScanPolicy(), nil)
 	if err != nil {
 		t.Fatalf("Collect() unexpected error = %v", err)
 	}
@@ -236,7 +227,7 @@ func TestCollectFetchesContentForAddedPlusPlusPlusLine(t *testing.T) {
 		diff:  diffOutput,
 		files: map[string][]byte{"main.cpp": []byte("++ b/foo; // TODO: candidate\n")},
 	}
-	result, err := Collect(source, "o/r", "1", defaultScanPolicy(), nil)
+	result, err := Collect(source, defaultScanPolicy(), nil)
 	if err != nil {
 		t.Fatalf("Collect() unexpected error = %v", err)
 	}
@@ -272,7 +263,7 @@ diff --git a/vendor/lib.go b/vendor/lib.go
 	policy := defaultScanPolicy().WithPathMatcher(matcher)
 	source := &stubSource{diff: diffOutput, files: map[string][]byte{}}
 	var reported Result
-	result, err := Collect(source, "o/r", "1", policy, ReportFunc(func(r Result) {
+	result, err := Collect(source, policy, ReportFunc(func(r Result) {
 		reported = r
 	}))
 	if err != nil {

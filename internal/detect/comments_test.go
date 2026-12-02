@@ -19,7 +19,9 @@ func TestCommentSyntaxForLanguage(t *testing.T) {
 		{language: "erlang", want: commentSyntax{linePrefixes: []string{"%"}}},
 		{language: "fortran", want: commentSyntax{linePrefixes: []string{"!"}}},
 		{language: "python", want: hashCommentSyntax},
-		{language: "asm", want: semicolonCommentSyntax},
+		{language: "asm", want: genericCommentSyntax},
+		{language: "php", want: genericCommentSyntax},
+		{language: "vue", want: genericCommentSyntax},
 		{language: "html", want: htmlCommentSyntax},
 		{language: "go", want: cLineBlockCommentSyntax},
 		{language: "scss", want: cLineBlockCommentSyntax},
@@ -28,7 +30,7 @@ func TestCommentSyntaxForLanguage(t *testing.T) {
 			blockClosers:         []string{"*/"},
 			continuationPrefixes: []string{"*"},
 		}},
-		{language: "unknown-language", want: supportedFallbackCommentSyntax},
+		{language: "unknown-language", want: genericCommentSyntax},
 	}
 
 	for _, tt := range tests {
@@ -45,8 +47,8 @@ func TestCommentSyntaxForPath(t *testing.T) {
 	if got := commentSyntaxForPath("main.go"); !reflect.DeepEqual(got, cLineBlockCommentSyntax) {
 		t.Errorf("commentSyntaxForPath(main.go) = %#v, expected %#v", got, cLineBlockCommentSyntax)
 	}
-	if got := commentSyntaxForPath("config.unknown"); !reflect.DeepEqual(got, unknownFileCommentSyntax) {
-		t.Errorf("commentSyntaxForPath(config.unknown) = %#v, expected %#v", got, unknownFileCommentSyntax)
+	if got := commentSyntaxForPath("config.unknown"); !reflect.DeepEqual(got, genericCommentSyntax) {
+		t.Errorf("commentSyntaxForPath(config.unknown) = %#v, expected %#v", got, genericCommentSyntax)
 	}
 }
 
@@ -109,11 +111,11 @@ func TestFallbackOpenerCandidatesFindsLaterOpeners(t *testing.T) {
 	t.Parallel()
 	line := "++ b/foo; // TODO: candidate"
 	want := []string{"; // TODO: candidate", "// TODO: candidate"}
-	if got := fallbackOpenerCandidates(line, unknownFileCommentSyntax); !reflect.DeepEqual(got, want) {
+	if got := fallbackOpenerCandidates(line, genericCommentSyntax); !reflect.DeepEqual(got, want) {
 		t.Fatalf("fallbackOpenerCandidates() = %#v, expected %#v", got, want)
 	}
 
-	comment, todoType, ok := matchFallbackLine(line, unknownFileCommentSyntax, compileMarkerRegex([]string{"TODO"}))
+	comment, todoType, ok := matchFallbackLine(line, genericCommentSyntax, compileMarkerRegex([]string{"TODO"}))
 	if !ok {
 		t.Fatal("matchFallbackLine() did not match")
 	}

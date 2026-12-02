@@ -55,13 +55,7 @@ var (
 		blockOpeners: []string{"%{"},
 		blockClosers: []string{"%}"},
 	}
-	supportedFallbackCommentSyntax = commentSyntax{
-		linePrefixes:         []string{"//", "#", ";"},
-		blockOpeners:         []string{"/*", "<!--"},
-		blockClosers:         []string{"*/", "-->"},
-		continuationPrefixes: []string{"*"},
-	}
-	unknownFileCommentSyntax = commentSyntax{
+	genericCommentSyntax = commentSyntax{
 		linePrefixes:         []string{"//", "#", ";"},
 		blockOpeners:         []string{"/*", "<!--"},
 		blockClosers:         []string{"*/", "-->"},
@@ -75,7 +69,7 @@ var luaLongCommentCloser = regexp.MustCompile(`\]=*\]\s*$`)
 func commentSyntaxForPath(path string) commentSyntax {
 	entry := grammars.DetectLanguage(path)
 	if entry == nil {
-		return unknownFileCommentSyntax
+		return genericCommentSyntax
 	}
 	return commentSyntaxForLanguage(entry.Name)
 }
@@ -98,11 +92,11 @@ func commentSyntaxForLanguage(language string) commentSyntax {
 		return commentSyntax{linePrefixes: []string{"!"}}
 	case "bash", "cmake", "crystal", "dockerfile", "earthfile", "elixir", "fish", "julia", "just", "make", "nim", "nix", "perl", "powershell", "python", "r", "requirements", "ruby", "starlark", "toml", "yaml":
 		return hashCommentSyntax
-	case "asm", "clojure", "commonlisp", "disassembly", "elisp", "ini", "racket", "scheme":
+	case "clojure", "commonlisp", "elisp", "racket", "scheme":
 		return semicolonCommentSyntax
-	case "astro", "html", "markdown", "svelte", "vue", "xml":
+	case "html", "markdown", "xml":
 		return htmlCommentSyntax
-	case "c", "c_sharp", "cpp", "cuda", "d", "dart", "glsl", "go", "groovy", "hare", "haxe", "hlsl", "java", "javascript", "jsdoc", "kotlin", "objc", "php", "proto", "rust", "scala", "solidity", "squirrel", "swift", "tsx", "typescript", "v", "verilog", "wgsl", "zig":
+	case "c", "c_sharp", "cpp", "cuda", "d", "dart", "glsl", "go", "groovy", "hare", "haxe", "hlsl", "java", "javascript", "jsdoc", "kotlin", "objc", "proto", "rust", "scala", "solidity", "squirrel", "swift", "tsx", "typescript", "v", "verilog", "wgsl", "zig":
 		return cLineBlockCommentSyntax
 	case "less", "scss":
 		return cLineBlockCommentSyntax
@@ -113,7 +107,7 @@ func commentSyntaxForLanguage(language string) commentSyntax {
 			continuationPrefixes: []string{"*"},
 		}
 	default:
-		return supportedFallbackCommentSyntax
+		return genericCommentSyntax
 	}
 }
 

@@ -1,5 +1,28 @@
 # Changelog
 
+## [1.3.0](https://github.com/suree33/gh-pr-todo/compare/v1.2.0...v1.3.0) (2026-12-02)
+
+
+### Features
+
+* **output:** add JSON file output option ([#213](https://github.com/suree33/gh-pr-todo/issues/213)) ([5d24459](https://github.com/suree33/gh-pr-todo/commit/5d244599913dd5d371269545f7886df6f43fbee4))
+
+
+### Bug Fixes
+
+* **detect:** detect markers in comment bodies ([#220](https://github.com/suree33/gh-pr-todo/issues/220)) ([9912c25](https://github.com/suree33/gh-pr-todo/commit/9912c25e173080470547daf52ad6f8bc7550a64a))
+
+
+### Refactoring
+
+* **github:** pin scans to one revision snapshot ([#214](https://github.com/suree33/gh-pr-todo/issues/214)) ([7b476db](https://github.com/suree33/gh-pr-todo/commit/7b476db38ae59729d406f6da662c7b2ee6643984))
+* separate CLI scan and parsing layers ([#205](https://github.com/suree33/gh-pr-todo/issues/205)) ([627aa6d](https://github.com/suree33/gh-pr-todo/commit/627aa6d7625cf13249bf1d1dfcdff6fb51b7b0bd))
+
+
+### Miscellaneous Chores
+
+* **build:** separate cross-build cache key ([#212](https://github.com/suree33/gh-pr-todo/issues/212)) ([835b67c](https://github.com/suree33/gh-pr-todo/commit/835b67c6c155a03bca4dc5ba2081559a11caa02c))
+
 ## [1.2.0](https://github.com/suree33/gh-pr-todo/compare/v1.1.22...v1.2.0) (2026-12-01)
 
 

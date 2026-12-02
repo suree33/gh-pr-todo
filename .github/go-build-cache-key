@@ -1,2 +1,0 @@
-# Bump this value to reset the Go build cache used by the CI cross-build job.
-v1

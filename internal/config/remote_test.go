@@ -18,7 +18,7 @@ type fakeFetcher struct {
 	fileCalls      []string
 }
 
-func (f *fakeFetcher) FetchRemoteConfigRefs(repo, pr string) (RemoteConfigRefs, error) {
+func (f *fakeFetcher) FetchRemoteConfigRefs() (RemoteConfigRefs, error) {
 	return f.refs, f.refsErr
 }
 
@@ -39,7 +39,7 @@ func (f *fakeFetcher) FetchFileAtRef(repo, path, ref string) ([]byte, bool, erro
 func TestLoadRemoteLookupOrder(t *testing.T) {
 	run := func(t *testing.T, fetcher *fakeFetcher, wantCalls []string, wantFound bool) {
 		t.Helper()
-		cfg, err := LoadRemote(fetcher, "owner/repo", "42")
+		cfg, err := LoadRemote(fetcher)
 		if err != nil {
 			t.Fatalf("LoadRemote() unexpected error: %v", err)
 		}
@@ -53,14 +53,14 @@ func TestLoadRemoteLookupOrder(t *testing.T) {
 
 	refs := RemoteConfigRefs{
 		HeadRepo: "fork/repo", HeadRefOid: "abc123",
-		BaseRepo: "owner/repo", BaseBranchRef: "main",
+		BaseRepo: "owner/repo", BaseBranchRef: "main", BaseRefOid: "base123",
 		DefaultRepo: "owner/repo", DefaultBranchRef: "main",
 	}
 	headAndBaseCalls := []string{
 		"fork/repo:abc123:.github/gh-pr-todo.yml",
 		"fork/repo:abc123:.gh-pr-todo.yml",
-		"owner/repo:main:.github/gh-pr-todo.yml",
-		"owner/repo:main:.gh-pr-todo.yml",
+		"owner/repo:base123:.github/gh-pr-todo.yml",
+		"owner/repo:base123:.gh-pr-todo.yml",
 	}
 	for _, tt := range []struct {
 		name      string
@@ -86,7 +86,7 @@ func TestLoadRemoteLookupOrder(t *testing.T) {
 		fetcher := &fakeFetcher{
 			refs: refs,
 			fileContents: map[string]map[string][]byte{
-				"owner/repo:main":    {".gh-pr-todo.yml": []byte("severity:\n  warning:\n    - TODO\n")},
+				"owner/repo:base123": {".gh-pr-todo.yml": []byte("severity:\n  warning:\n    - TODO\n")},
 				"owner/repo:develop": {".github/gh-pr-todo.yml": []byte("severity:\n  error:\n    - TODO\n")},
 			},
 		}
@@ -98,7 +98,7 @@ func TestLoadRemoteLookupOrder(t *testing.T) {
 func TestLoadRemote(t *testing.T) {
 	t.Run("fetch refs error returns error", func(t *testing.T) {
 		fetcher := &fakeFetcher{refsErr: errors.New("network error")}
-		_, err := LoadRemote(fetcher, "owner/repo", "1")
+		_, err := LoadRemote(fetcher)
 		if err == nil {
 			t.Fatal("LoadRemote() expected error, got nil")
 		}
@@ -112,7 +112,7 @@ func TestLoadRemote(t *testing.T) {
 			},
 			fileContents: make(map[string]map[string][]byte),
 		}
-		cfg, err := LoadRemote(fetcher, "owner/repo", "")
+		cfg, err := LoadRemote(fetcher)
 		if err != nil {
 			t.Fatalf("LoadRemote() unexpected error: %v", err)
 		}
@@ -133,7 +133,7 @@ func TestLoadRemote(t *testing.T) {
 				},
 			},
 		}
-		cfg, err := LoadRemote(fetcher, "owner/repo", "")
+		cfg, err := LoadRemote(fetcher)
 		if err != nil {
 			t.Fatalf("LoadRemote() unexpected error: %v", err)
 		}
@@ -155,7 +155,7 @@ func TestLoadRemote(t *testing.T) {
 				},
 			},
 		}
-		cfg, err := LoadRemote(fetcher, "owner/repo", "")
+		cfg, err := LoadRemote(fetcher)
 		if err != nil {
 			t.Fatalf("LoadRemote() unexpected error: %v", err)
 		}
@@ -182,7 +182,7 @@ func TestLoadRemote(t *testing.T) {
 				},
 			},
 		}
-		cfg, err := LoadRemote(fetcher, "owner/repo", "")
+		cfg, err := LoadRemote(fetcher)
 		if err != nil {
 			t.Fatalf("LoadRemote() unexpected error: %v", err)
 		}
@@ -197,6 +197,7 @@ func TestLoadRemote(t *testing.T) {
 				DefaultBranchRef: "main",
 				DefaultRepo:      "owner/repo",
 				BaseBranchRef:    "release",
+				BaseRefOid:       "base123",
 				BaseRepo:         "owner/repo",
 				HeadRefOid:       "abc123",
 				HeadRepo:         "forkuser/repo",
@@ -205,7 +206,7 @@ func TestLoadRemote(t *testing.T) {
 				"owner/repo:main": {
 					".github/gh-pr-todo.yml": []byte("severity:\n  notice:\n    - TODO\n  warning:\n    - FIXME\n"),
 				},
-				"owner/repo:release": {
+				"owner/repo:base123": {
 					".github/gh-pr-todo.yml": []byte("severity:\n  warning:\n    - TODO\n"),
 				},
 				"forkuser/repo:abc123": {
@@ -213,7 +214,7 @@ func TestLoadRemote(t *testing.T) {
 				},
 			},
 		}
-		cfg, err := LoadRemote(fetcher, "owner/repo", "42")
+		cfg, err := LoadRemote(fetcher)
 		if err != nil {
 			t.Fatalf("LoadRemote() unexpected error: %v", err)
 		}
@@ -247,7 +248,7 @@ func TestLoadRemote(t *testing.T) {
 				},
 			},
 		}
-		cfg, err := LoadRemote(fetcher, "owner/repo", "42")
+		cfg, err := LoadRemote(fetcher)
 		if err != nil {
 			t.Fatalf("LoadRemote() unexpected error: %v", err)
 		}
@@ -264,7 +265,7 @@ func TestLoadRemote(t *testing.T) {
 			},
 			fetchFileError: errors.New("network error"),
 		}
-		_, err := LoadRemote(fetcher, "owner/repo", "")
+		_, err := LoadRemote(fetcher)
 		if err == nil {
 			t.Fatal("LoadRemote() expected error, got nil")
 		}
@@ -282,7 +283,7 @@ func TestLoadRemote(t *testing.T) {
 				},
 			},
 		}
-		_, err := LoadRemote(fetcher, "owner/repo", "")
+		_, err := LoadRemote(fetcher)
 		if err == nil {
 			t.Fatal("LoadRemote() expected error, got nil")
 		}
@@ -311,7 +312,7 @@ func TestLoadRemote(t *testing.T) {
 						},
 					},
 				}
-				_, err := LoadRemote(fetcher, "owner/repo", "")
+				_, err := LoadRemote(fetcher)
 				if err == nil {
 					t.Fatalf("LoadRemote() expected error for unknown key in %s, got nil", tc.path)
 				}
@@ -335,7 +336,7 @@ func TestLoadRemote(t *testing.T) {
 				},
 			},
 		}
-		_, err := LoadRemote(fetcher, "owner/repo", "")
+		_, err := LoadRemote(fetcher)
 		if err == nil {
 			t.Fatal("LoadRemote() expected error for multiple YAML documents, got nil")
 		}
@@ -358,7 +359,7 @@ func TestLoadRemote(t *testing.T) {
 				},
 			},
 		}
-		cfg, err := LoadRemote(fetcher, "owner/repo", "42")
+		cfg, err := LoadRemote(fetcher)
 		if err != nil {
 			t.Fatalf("LoadRemote() unexpected error: %v", err)
 		}

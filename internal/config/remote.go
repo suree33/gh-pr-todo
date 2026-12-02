@@ -5,10 +5,10 @@ import (
 )
 
 // RemoteConfigFetcher is the interface for fetching remote config files
-// from a GitHub repository.
+// from a pinned repository snapshot.
 type RemoteConfigFetcher interface {
-	// FetchRemoteConfigRefs returns the relevant refs for remote config loading.
-	FetchRemoteConfigRefs(repo, pr string) (RemoteConfigRefs, error)
+	// FetchRemoteConfigRefs returns the snapshot refs for remote config loading.
+	FetchRemoteConfigRefs() (RemoteConfigRefs, error)
 	// FetchFileAtRef fetches a file from the given repo at a specific ref.
 	// Returns (nil, false, nil) if the file is not found (404).
 	FetchFileAtRef(repo, path, ref string) ([]byte, bool, error)
@@ -19,6 +19,7 @@ type RemoteConfigRefs struct {
 	DefaultBranchRef string // e.g. "main"
 	DefaultRepo      string // e.g. "owner/repo"
 	BaseBranchRef    string // e.g. "main" (empty if no PR)
+	BaseRefOid       string // e.g. "abc123def" (empty if no PR)
 	BaseRepo         string // e.g. "owner/repo" (empty if no PR)
 	HeadRefOid       string // e.g. "abc123def" (empty if no PR)
 	HeadRepo         string // e.g. "forkuser/repo" (empty if no PR)
@@ -27,10 +28,15 @@ type RemoteConfigRefs struct {
 // LoadRemote loads config files from remote repository references.
 // Precedence: PR head > PR base > default branch. Within each scope,
 // .github/gh-pr-todo.yml replaces .gh-pr-todo.yml entirely.
-func LoadRemote(fetcher RemoteConfigFetcher, repo, pr string) (Config, error) {
-	refs, err := fetcher.FetchRemoteConfigRefs(repo, pr)
+func LoadRemote(fetcher RemoteConfigFetcher) (Config, error) {
+	refs, err := fetcher.FetchRemoteConfigRefs()
 	if err != nil {
 		return Config{}, fmt.Errorf("fetching remote refs: %w", err)
+	}
+
+	defaultRef := refs.DefaultBranchRef
+	if refs.DefaultRepo == refs.BaseRepo && refs.DefaultBranchRef == refs.BaseBranchRef {
+		defaultRef = refs.BaseRefOid
 	}
 
 	candidates := []struct {
@@ -39,8 +45,8 @@ func LoadRemote(fetcher RemoteConfigFetcher, repo, pr string) (Config, error) {
 		scope string
 	}{
 		{repo: refs.HeadRepo, ref: refs.HeadRefOid, scope: "head"},
-		{repo: refs.BaseRepo, ref: refs.BaseBranchRef, scope: "base"},
-		{repo: refs.DefaultRepo, ref: refs.DefaultBranchRef, scope: "default"},
+		{repo: refs.BaseRepo, ref: refs.BaseRefOid, scope: "base"},
+		{repo: refs.DefaultRepo, ref: defaultRef, scope: "default"},
 	}
 
 	type repoRef struct{ repo, ref string }

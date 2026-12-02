@@ -31,3 +31,22 @@ jobs:
         with:
           go_version_file: go.mod
           release_tag: ${{ needs.release.outputs.tag_name }}
+
+  # Populate the gh-pr-todo action cache in main scope so the pr-todo job in ci.yml can
+  # restore it for every pull request (PR refs cannot share a cache). Same runner as ci.yml.
+  warm-pr-todo-cache:
+    needs: [release, publish-assets]
+    if: ${{ needs.release.outputs.release_created == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: Suree33/gh-pr-todo-action@v1
+        with:
+          version: ${{ needs.release.outputs.tag_name }}
+          repository: Suree33/gh-pr-todo
+          pr-number: "147"
+          count: "true"
+          no-ci-fail: "true"

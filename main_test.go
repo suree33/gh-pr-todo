@@ -1107,12 +1107,13 @@ func TestPrintUsage(t *testing.T) {
 		isJSON   bool
 		isHelp   bool
 		noCIFail bool
+		useHead  bool
 		jsonFile string
 		grouping = groupByNone
 		sevFlag  = newSeverityFlag()
 		ignFlag  = newIgnoreFlag()
 	)
-	registerFlags(fs, &repo, &nameOnly, &isCount, &isJSON, &jsonFile, &isHelp, &noCIFail, &grouping, sevFlag, ignFlag, newIgnorePathFlag())
+	registerFlags(fs, &repo, &nameOnly, &isCount, &isJSON, &jsonFile, &isHelp, &noCIFail, &useHead, &grouping, sevFlag, ignFlag, newIgnorePathFlag())
 
 	var buf bytes.Buffer
 	printUsageTo(&buf, fs)
@@ -1179,7 +1180,9 @@ func TestPrintUsage(t *testing.T) {
 		"Group TODO-style comments by: \"file\" or \"type\"",
 		"remote default branch config",
 		"remote PR base branch config",
-		"remote PR head branch config",
+		"remote PR head branch config (only with --use-head-config)",
+		"--use-head-config",
+		"by default head config is ignored so a PR cannot loosen its own checks",
 		"CLI --severity, --ignore, and --ignore-path flags (highest priority)",
 		"Example config:  # .gh-pr-todo.yml",
 	}
@@ -1731,6 +1734,7 @@ func TestParseCLIArgs(t *testing.T) {
 		wantCount      bool
 		wantJSON       bool
 		wantJSONFile   string
+		wantUseHead    bool
 	}{
 		{
 			name:         "explicit --help writes usage to stdout",
@@ -1851,6 +1855,17 @@ func TestParseCLIArgs(t *testing.T) {
 			wantJSONFile: "result.json",
 		},
 		{
+			name:         "--use-head-config opts in to head config",
+			args:         []string{"--use-head-config", "--repo", "owner/repo", "123"},
+			wantCode:     0,
+			wantDone:     false,
+			wantOutEmpty: true,
+			wantErrEmpty: true,
+			wantRepo:     "owner/repo",
+			wantPR:       "123",
+			wantUseHead:  true,
+		},
+		{
 			name:         "empty --json-file path fails parsing",
 			args:         []string{"--json-file=", "123"},
 			wantCode:     1,
@@ -1912,6 +1927,9 @@ func TestParseCLIArgs(t *testing.T) {
 				}
 				if opts.jsonFile != tt.wantJSONFile {
 					t.Fatalf("opts.jsonFile = %q, want %q", opts.jsonFile, tt.wantJSONFile)
+				}
+				if opts.useHeadConfig != tt.wantUseHead {
+					t.Fatalf("opts.useHeadConfig = %v, want %v", opts.useHeadConfig, tt.wantUseHead)
 				}
 			}
 		})

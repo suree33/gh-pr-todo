@@ -97,8 +97,8 @@ func TestResolve(t *testing.T) {
 		}
 	})
 
-	t.Run("remote config uses PR head precedence", func(t *testing.T) {
-		policy, err := Resolve(&fakeFetcher{
+	t.Run("remote config precedence follows UseHeadConfig", func(t *testing.T) {
+		fetcher := &fakeFetcher{
 			refs: config.RemoteConfigRefs{
 				DefaultBranchRef: "main",
 				DefaultRepo:      "owner/repo",
@@ -110,27 +110,53 @@ func TestResolve(t *testing.T) {
 			},
 			fileContents: map[string]map[string][]byte{
 				"owner/repo:main": {
-					".github/gh-pr-todo.yml": []byte("severity:\n  warning:\n    - BUG\n"),
+					".github/gh-pr-todo.yml": []byte("severity:\n  notice:\n    - BUG\n"),
 				},
 				"owner/repo:base123": {
-					".github/gh-pr-todo.yml": []byte("severity:\n  warning:\n    - FIXME\n"),
-				},
-				"fork/repo:abc123": {
 					".github/gh-pr-todo.yml": []byte("severity:\n  error:\n    - TODO\n"),
 				},
+				"fork/repo:abc123": {
+					".github/gh-pr-todo.yml": []byte("severity:\n  error:\n    - FIXME\n"),
+				},
 			},
-		}, Options{Target: Target{Repo: "owner/repo", PR: "42", UseRemote: true}})
-		if err != nil {
-			t.Fatalf("Resolve() unexpected error: %v", err)
 		}
-		if got := policy.SeverityFor("TODO"); got != todotype.SeverityError {
-			t.Fatalf("SeverityFor(TODO) = %q, want %q", got, todotype.SeverityError)
-		}
-		if got := policy.SeverityFor("BUG"); got != todotype.SeverityWarning {
-			t.Fatalf("SeverityFor(BUG) = %q, want built-in %q after head replacement", got, todotype.SeverityWarning)
-		}
-		if got := policy.SeverityFor("FIXME"); got != todotype.SeverityWarning {
-			t.Fatalf("SeverityFor(FIXME) = %q, want built-in %q after head replacement", got, todotype.SeverityWarning)
+		for _, tt := range []struct {
+			name          string
+			useHeadConfig bool
+			want          map[string]todotype.Severity
+		}{
+			{
+				name: "base config wins by default",
+				want: map[string]todotype.Severity{
+					"TODO":  todotype.SeverityError,
+					"FIXME": todotype.SeverityWarning,
+					"BUG":   todotype.SeverityWarning,
+				},
+			},
+			{
+				name:          "head config wins with UseHeadConfig",
+				useHeadConfig: true,
+				want: map[string]todotype.Severity{
+					"TODO":  todotype.SeverityNotice,
+					"FIXME": todotype.SeverityError,
+					"BUG":   todotype.SeverityWarning,
+				},
+			},
+		} {
+			t.Run(tt.name, func(t *testing.T) {
+				policy, err := Resolve(fetcher, Options{
+					Target:        Target{Repo: "owner/repo", PR: "42", UseRemote: true},
+					UseHeadConfig: tt.useHeadConfig,
+				})
+				if err != nil {
+					t.Fatalf("Resolve() unexpected error: %v", err)
+				}
+				for todoType, want := range tt.want {
+					if got := policy.SeverityFor(todoType); got != want {
+						t.Errorf("SeverityFor(%s) = %q, want %q", todoType, got, want)
+					}
+				}
+			})
 		}
 	})
 

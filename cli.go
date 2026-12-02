@@ -55,7 +55,7 @@ func (g groupBy) outputGrouping() output.Grouping {
 	}
 }
 
-func registerFlags(fs *pflag.FlagSet, repo *string, nameOnly, isCount, isJSON *bool, jsonFile *string, isHelp, noCIFail *bool, groupBy *groupBy, sevFlag *severityFlag, ignoreFlag *ignoreFlag, ignorePathFlag *ignorePathFlag) {
+func registerFlags(fs *pflag.FlagSet, repo *string, nameOnly, isCount, isJSON *bool, jsonFile *string, isHelp, noCIFail, useHeadConfig *bool, groupBy *groupBy, sevFlag *severityFlag, ignoreFlag *ignoreFlag, ignorePathFlag *ignorePathFlag) {
 	fs.StringVarP(repo, "repo", "R", "", "Select another repository using the [HOST/]OWNER/REPO format; requires a PR number, URL, or branch argument")
 	fs.BoolVar(nameOnly, "name-only", false, "Display only names of the files containing TODO-style comments; takes precedence over --count")
 	fs.BoolVarP(isCount, "count", "c", false, "Display only the number of TODO-style comments")
@@ -63,6 +63,7 @@ func registerFlags(fs *pflag.FlagSet, repo *string, nameOnly, isCount, isJSON *b
 	fs.StringVar(jsonFile, "json-file", "", "Write machine-readable JSON to PATH in addition to the selected stdout output")
 	fs.BoolVarP(isHelp, "help", "h", false, "Display help information")
 	fs.BoolVar(noCIFail, "no-ci-fail", false, "Disable non-zero exit when error-level TODOs are found in CI")
+	fs.BoolVar(useHeadConfig, "use-head-config", false, "Let the PR head revision's remote config take precedence over the base revision's; by default head config is ignored so a PR cannot loosen its own checks")
 	fs.Var(groupBy, "group-by", "Group TODO-style comments by: \"file\" or \"type\"")
 	fs.Var(sevFlag, "severity", "Override severity for one or more TODO types. Format: LEVEL=TYPE[,TYPE...] (e.g. --severity warning=TODO,HACK)")
 	fs.Var(ignoreFlag, "ignore", "Ignore specified TODO marker types (comma-separated, repeatable). These types are not detected or reported. Example: --ignore NOTE,HACK")
@@ -113,6 +114,7 @@ func execute(args []string, in io.Reader, out, errOut io.Writer) int {
 		CLISeverities:  opts.sevFlag.assignments,
 		CLIIgnored:     opts.ignFlag.types,
 		CLIIgnorePaths: opts.ignPathFlag.patterns,
+		UseHeadConfig:  opts.useHeadConfig,
 	})
 	if err != nil {
 		if target.UseRemote {
@@ -154,17 +156,18 @@ func selectOutputMode(opts cliOptions) outputMode {
 }
 
 type cliOptions struct {
-	repo        string
-	pr          string
-	nameOnly    bool
-	isCount     bool
-	isJSON      bool
-	jsonFile    string
-	noCIFail    bool
-	groupBy     groupBy
-	sevFlag     *severityFlag
-	ignFlag     *ignoreFlag
-	ignPathFlag *ignorePathFlag
+	repo          string
+	pr            string
+	nameOnly      bool
+	isCount       bool
+	isJSON        bool
+	jsonFile      string
+	noCIFail      bool
+	useHeadConfig bool
+	groupBy       groupBy
+	sevFlag       *severityFlag
+	ignFlag       *ignoreFlag
+	ignPathFlag   *ignorePathFlag
 }
 
 func parseCLIArgs(args []string, out, errOut io.Writer) (cliOptions, int, bool) {
@@ -180,7 +183,7 @@ func parseCLIArgs(args []string, out, errOut io.Writer) (cliOptions, int, bool) 
 		ignPathFlag: newIgnorePathFlag(),
 	}
 	var isHelp bool
-	registerFlags(fs, &opts.repo, &opts.nameOnly, &opts.isCount, &opts.isJSON, &opts.jsonFile, &isHelp, &opts.noCIFail, &opts.groupBy, opts.sevFlag, opts.ignFlag, opts.ignPathFlag)
+	registerFlags(fs, &opts.repo, &opts.nameOnly, &opts.isCount, &opts.isJSON, &opts.jsonFile, &isHelp, &opts.noCIFail, &opts.useHeadConfig, &opts.groupBy, opts.sevFlag, opts.ignFlag, opts.ignPathFlag)
 
 	if err := fs.Parse(args); err != nil {
 		fmt.Fprintln(errOut, err)
@@ -448,7 +451,7 @@ func printUsageTo(w io.Writer, fs *pflag.FlagSet) {
 	fmt.Fprintf(w, "  %s\n", "  4. CLI --severity, --ignore, and --ignore-path flags (highest priority)")
 	fmt.Fprintf(w, "  %s\n", "When targeting another repository with --repo or a PR URL,")
 	fmt.Fprintf(w, "  %s\n", "remote config replaces global config when found:")
-	fmt.Fprintf(w, "  %s\n", "  1. remote PR head branch config")
+	fmt.Fprintf(w, "  %s\n", "  1. remote PR head branch config (only with --use-head-config)")
 	fmt.Fprintf(w, "  %s\n", "  2. remote PR base branch config")
 	fmt.Fprintf(w, "  %s\n", "  3. remote default branch config")
 	fmt.Fprintf(w, "  %s\n", "  4. global config (fallback only when no remote config exists)")

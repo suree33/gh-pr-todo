@@ -37,9 +37,9 @@ func (f *fakeFetcher) FetchFileAtRef(repo, path, ref string) ([]byte, bool, erro
 }
 
 func TestLoadRemoteLookupOrder(t *testing.T) {
-	run := func(t *testing.T, fetcher *fakeFetcher, wantCalls []string, wantFound bool) {
+	run := func(t *testing.T, fetcher *fakeFetcher, opts RemoteOptions, wantCalls []string, wantFound bool) {
 		t.Helper()
-		cfg, err := LoadRemote(fetcher)
+		cfg, err := LoadRemote(fetcher, opts)
 		if err != nil {
 			t.Fatalf("LoadRemote() unexpected error: %v", err)
 		}
@@ -56,49 +56,79 @@ func TestLoadRemoteLookupOrder(t *testing.T) {
 		BaseRepo: "owner/repo", BaseBranchRef: "main", BaseRefOid: "base123",
 		DefaultRepo: "owner/repo", DefaultBranchRef: "main",
 	}
-	headAndBaseCalls := []string{
+	headCalls := []string{
 		"fork/repo:abc123:.github/gh-pr-todo.yml",
 		"fork/repo:abc123:.gh-pr-todo.yml",
+	}
+	baseCalls := []string{
 		"owner/repo:base123:.github/gh-pr-todo.yml",
 		"owner/repo:base123:.gh-pr-todo.yml",
 	}
-	for _, tt := range []struct {
+	concat := func(parts ...[]string) []string {
+		var out []string
+		for _, part := range parts {
+			out = append(out, part...)
+		}
+		return out
+	}
+	for _, order := range []struct {
 		name      string
-		defRepo   string
-		defRef    string
-		wantCalls []string
+		opts      RemoteOptions
+		headCalls []string
 	}{
-		{"same repo and ref", "owner/repo", "main", headAndBaseCalls},
-		{"same repo and different ref", "owner/repo", "develop", append(headAndBaseCalls,
-			"owner/repo:develop:.github/gh-pr-todo.yml", "owner/repo:develop:.gh-pr-todo.yml")},
-		{"different repo and same ref", "other/repo", "main", append(headAndBaseCalls,
-			"other/repo:main:.github/gh-pr-todo.yml", "other/repo:main:.gh-pr-todo.yml")},
+		{name: "base first by default", opts: RemoteOptions{}},
+		{name: "head first with UseHeadConfig", opts: RemoteOptions{UseHeadConfig: true}, headCalls: headCalls},
 	} {
-		t.Run(tt.name, func(t *testing.T) {
-			fetcher := &fakeFetcher{refs: refs}
-			fetcher.refs.DefaultRepo = tt.defRepo
-			fetcher.refs.DefaultBranchRef = tt.defRef
-			run(t, fetcher, tt.wantCalls, false)
+		t.Run(order.name, func(t *testing.T) {
+			for _, tt := range []struct {
+				name         string
+				defRepo      string
+				defRef       string
+				defaultCalls []string
+			}{
+				{"same repo and ref", "owner/repo", "main", nil},
+				{"same repo and different ref", "owner/repo", "develop", []string{
+					"owner/repo:develop:.github/gh-pr-todo.yml", "owner/repo:develop:.gh-pr-todo.yml"}},
+				{"different repo and same ref", "other/repo", "main", []string{
+					"other/repo:main:.github/gh-pr-todo.yml", "other/repo:main:.gh-pr-todo.yml"}},
+			} {
+				t.Run(tt.name, func(t *testing.T) {
+					fetcher := &fakeFetcher{refs: refs}
+					fetcher.refs.DefaultRepo = tt.defRepo
+					fetcher.refs.DefaultBranchRef = tt.defRef
+					run(t, fetcher, order.opts, concat(order.headCalls, baseCalls, tt.defaultCalls), false)
+				})
+			}
+
+			t.Run("base root config wins over default github config", func(t *testing.T) {
+				fetcher := &fakeFetcher{
+					refs: refs,
+					fileContents: map[string]map[string][]byte{
+						"owner/repo:base123": {".gh-pr-todo.yml": []byte("severity:\n  warning:\n    - TODO\n")},
+						"owner/repo:develop": {".github/gh-pr-todo.yml": []byte("severity:\n  error:\n    - TODO\n")},
+					},
+				}
+				fetcher.refs.DefaultBranchRef = "develop"
+				run(t, fetcher, order.opts, concat(order.headCalls, baseCalls), true)
+			})
 		})
 	}
 
-	t.Run("base root config wins over default github config", func(t *testing.T) {
+	t.Run("head config is never fetched without UseHeadConfig", func(t *testing.T) {
 		fetcher := &fakeFetcher{
 			refs: refs,
 			fileContents: map[string]map[string][]byte{
-				"owner/repo:base123": {".gh-pr-todo.yml": []byte("severity:\n  warning:\n    - TODO\n")},
-				"owner/repo:develop": {".github/gh-pr-todo.yml": []byte("severity:\n  error:\n    - TODO\n")},
+				"fork/repo:abc123": {".github/gh-pr-todo.yml": []byte("severity:\n  notice:\n    - TODO\n")},
 			},
 		}
-		fetcher.refs.DefaultBranchRef = "develop"
-		run(t, fetcher, headAndBaseCalls, true)
+		run(t, fetcher, RemoteOptions{}, baseCalls, false)
 	})
 }
 
 func TestLoadRemote(t *testing.T) {
 	t.Run("fetch refs error returns error", func(t *testing.T) {
 		fetcher := &fakeFetcher{refsErr: errors.New("network error")}
-		_, err := LoadRemote(fetcher)
+		_, err := LoadRemote(fetcher, RemoteOptions{})
 		if err == nil {
 			t.Fatal("LoadRemote() expected error, got nil")
 		}
@@ -112,7 +142,7 @@ func TestLoadRemote(t *testing.T) {
 			},
 			fileContents: make(map[string]map[string][]byte),
 		}
-		cfg, err := LoadRemote(fetcher)
+		cfg, err := LoadRemote(fetcher, RemoteOptions{})
 		if err != nil {
 			t.Fatalf("LoadRemote() unexpected error: %v", err)
 		}
@@ -133,7 +163,7 @@ func TestLoadRemote(t *testing.T) {
 				},
 			},
 		}
-		cfg, err := LoadRemote(fetcher)
+		cfg, err := LoadRemote(fetcher, RemoteOptions{})
 		if err != nil {
 			t.Fatalf("LoadRemote() unexpected error: %v", err)
 		}
@@ -155,7 +185,7 @@ func TestLoadRemote(t *testing.T) {
 				},
 			},
 		}
-		cfg, err := LoadRemote(fetcher)
+		cfg, err := LoadRemote(fetcher, RemoteOptions{})
 		if err != nil {
 			t.Fatalf("LoadRemote() unexpected error: %v", err)
 		}
@@ -182,7 +212,7 @@ func TestLoadRemote(t *testing.T) {
 				},
 			},
 		}
-		cfg, err := LoadRemote(fetcher)
+		cfg, err := LoadRemote(fetcher, RemoteOptions{})
 		if err != nil {
 			t.Fatalf("LoadRemote() unexpected error: %v", err)
 		}
@@ -191,47 +221,56 @@ func TestLoadRemote(t *testing.T) {
 		}
 	})
 
-	t.Run("PR head replaces base replaces default (whole config)", func(t *testing.T) {
-		fetcher := &fakeFetcher{
-			refs: RemoteConfigRefs{
-				DefaultBranchRef: "main",
-				DefaultRepo:      "owner/repo",
-				BaseBranchRef:    "release",
-				BaseRefOid:       "base123",
-				BaseRepo:         "owner/repo",
-				HeadRefOid:       "abc123",
-				HeadRepo:         "forkuser/repo",
+	t.Run("whole config replacement by scope precedence", func(t *testing.T) {
+		refs := RemoteConfigRefs{
+			DefaultBranchRef: "main",
+			DefaultRepo:      "owner/repo",
+			BaseBranchRef:    "release",
+			BaseRefOid:       "base123",
+			BaseRepo:         "owner/repo",
+			HeadRefOid:       "abc123",
+			HeadRepo:         "forkuser/repo",
+		}
+		files := map[string]map[string][]byte{
+			"owner/repo:main": {
+				".github/gh-pr-todo.yml": []byte("severity:\n  notice:\n    - TODO\n  warning:\n    - FIXME\n"),
 			},
-			fileContents: map[string]map[string][]byte{
-				"owner/repo:main": {
-					".github/gh-pr-todo.yml": []byte("severity:\n  notice:\n    - TODO\n  warning:\n    - FIXME\n"),
-				},
-				"owner/repo:base123": {
-					".github/gh-pr-todo.yml": []byte("severity:\n  warning:\n    - TODO\n"),
-				},
-				"forkuser/repo:abc123": {
-					".github/gh-pr-todo.yml": []byte("severity:\n  error:\n    - TODO\n"),
-				},
+			"owner/repo:base123": {
+				".github/gh-pr-todo.yml": []byte("severity:\n  error:\n    - TODO\n"),
+			},
+			"forkuser/repo:abc123": {
+				".github/gh-pr-todo.yml": []byte("severity:\n  notice:\n    - HACK\n"),
 			},
 		}
-		cfg, err := LoadRemote(fetcher)
-		if err != nil {
-			t.Fatalf("LoadRemote() unexpected error: %v", err)
-		}
-		// Head replaces base which replaced default: only TODO=error, no FIXME
-		if cfg.Severities["TODO"] != todotype.SeverityError {
-			t.Fatalf("expected TODO=error (head wins), got %v", cfg.Severities)
-		}
-		// FIXME from default should NOT survive head replacement
-		if _, exists := cfg.Severities["FIXME"]; exists {
-			t.Fatalf("FIXME should not survive head replacement, but got %v", cfg.Severities["FIXME"])
-		}
-		if len(cfg.Severities) != 1 {
-			t.Fatalf("expected exactly 1 severity (TODO=error), got %v", cfg.Severities)
+		for _, tt := range []struct {
+			name string
+			opts RemoteOptions
+			want map[string]todotype.Severity
+		}{
+			{
+				name: "base replaces default and head is ignored",
+				opts: RemoteOptions{},
+				want: map[string]todotype.Severity{"TODO": todotype.SeverityError},
+			},
+			{
+				name: "head replaces base with UseHeadConfig",
+				opts: RemoteOptions{UseHeadConfig: true},
+				want: map[string]todotype.Severity{"HACK": todotype.SeverityNotice},
+			},
+		} {
+			t.Run(tt.name, func(t *testing.T) {
+				cfg, err := LoadRemote(&fakeFetcher{refs: refs, fileContents: files}, tt.opts)
+				if err != nil {
+					t.Fatalf("LoadRemote() unexpected error: %v", err)
+				}
+				if !reflect.DeepEqual(cfg.Severities, tt.want) {
+					t.Fatalf("LoadRemote() Severities = %v, want %v", cfg.Severities, tt.want)
+				}
+			})
 		}
 	})
 
-	t.Run("valid head config replaces invalid default config", func(t *testing.T) {
+	t.Run("invalid default config is not bypassed by head config without UseHeadConfig", func(t *testing.T) {
 		fetcher := &fakeFetcher{
 			refs: RemoteConfigRefs{
 				DefaultBranchRef: "main",
@@ -248,7 +287,29 @@ func TestLoadRemote(t *testing.T) {
 				},
 			},
 		}
-		cfg, err := LoadRemote(fetcher)
+		if _, err := LoadRemote(fetcher, RemoteOptions{}); err == nil {
+			t.Fatal("LoadRemote() expected error from default config, got nil")
+		}
+	})
+
+	t.Run("valid head config replaces invalid default config with UseHeadConfig", func(t *testing.T) {
+		fetcher := &fakeFetcher{
+			refs: RemoteConfigRefs{
+				DefaultBranchRef: "main",
+				DefaultRepo:      "owner/repo",
+				HeadRefOid:       "abc123",
+				HeadRepo:         "forkuser/repo",
+			},
+			fileContents: map[string]map[string][]byte{
+				"owner/repo:main": {
+					".github/gh-pr-todo.yml": []byte("severity:\n  critical:\n    - TODO\n"),
+				},
+				"forkuser/repo:abc123": {
+					".github/gh-pr-todo.yml": []byte("severity:\n  error:\n    - TODO\n"),
+				},
+			},
+		}
+		cfg, err := LoadRemote(fetcher, RemoteOptions{UseHeadConfig: true})
 		if err != nil {
 			t.Fatalf("LoadRemote() unexpected error: %v", err)
 		}
@@ -265,7 +326,7 @@ func TestLoadRemote(t *testing.T) {
 			},
 			fetchFileError: errors.New("network error"),
 		}
-		_, err := LoadRemote(fetcher)
+		_, err := LoadRemote(fetcher, RemoteOptions{})
 		if err == nil {
 			t.Fatal("LoadRemote() expected error, got nil")
 		}
@@ -283,7 +344,7 @@ func TestLoadRemote(t *testing.T) {
 				},
 			},
 		}
-		_, err := LoadRemote(fetcher)
+		_, err := LoadRemote(fetcher, RemoteOptions{})
 		if err == nil {
 			t.Fatal("LoadRemote() expected error, got nil")
 		}
@@ -312,7 +373,7 @@ func TestLoadRemote(t *testing.T) {
 						},
 					},
 				}
-				_, err := LoadRemote(fetcher)
+				_, err := LoadRemote(fetcher, RemoteOptions{})
 				if err == nil {
 					t.Fatalf("LoadRemote() expected error for unknown key in %s, got nil", tc.path)
 				}
@@ -336,13 +397,31 @@ func TestLoadRemote(t *testing.T) {
 				},
 			},
 		}
-		_, err := LoadRemote(fetcher)
+		_, err := LoadRemote(fetcher, RemoteOptions{})
 		if err == nil {
 			t.Fatal("LoadRemote() expected error for multiple YAML documents, got nil")
 		}
 		wantSource := "owner/repo:main:.github/gh-pr-todo.yml"
 		if got := err.Error(); !strings.Contains(got, wantSource) || !strings.Contains(got, "multiple YAML documents") {
 			t.Fatalf("LoadRemote() error = %q, want source %q and multiple-document cause", got, wantSource)
+		}
+	})
+
+	t.Run("head-only refs find nothing without UseHeadConfig", func(t *testing.T) {
+		fetcher := &fakeFetcher{
+			refs: RemoteConfigRefs{HeadRefOid: "abc123", HeadRepo: "forkuser/repo"},
+			fileContents: map[string]map[string][]byte{
+				"forkuser/repo:abc123": {
+					".github/gh-pr-todo.yml": []byte("severity:\n  error:\n    - TODO\n"),
+				},
+			},
+		}
+		cfg, err := LoadRemote(fetcher, RemoteOptions{})
+		if err != nil {
+			t.Fatalf("LoadRemote() unexpected error: %v", err)
+		}
+		if cfg.Found || len(fetcher.fileCalls) != 0 {
+			t.Fatalf("LoadRemote() Found = %v, lookups = %v; want no config and no lookups", cfg.Found, fetcher.fileCalls)
 		}
 	})
 
@@ -359,7 +438,7 @@ func TestLoadRemote(t *testing.T) {
 				},
 			},
 		}
-		cfg, err := LoadRemote(fetcher)
+		cfg, err := LoadRemote(fetcher, RemoteOptions{UseHeadConfig: true})
 		if err != nil {
 			t.Fatalf("LoadRemote() unexpected error: %v", err)
 		}

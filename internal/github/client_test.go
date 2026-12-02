@@ -469,7 +469,7 @@ func TestSnapshotSharesPinnedRevisions(t *testing.T) {
 
 	client := NewClient(execOption, restOption)
 	snapshot := client.NewSnapshot("github.example.com/owner/repo", "42")
-	cfg, err := config.LoadRemote(snapshot)
+	cfg, err := config.LoadRemote(snapshot, config.RemoteOptions{UseHeadConfig: true})
 	if err != nil {
 		t.Fatalf("LoadRemote() unexpected error = %v", err)
 	}

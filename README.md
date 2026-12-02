@@ -95,6 +95,7 @@ gh pr-todo --ignore-path 'vendor/**' --ignore-path '**/*.generated.go'
 - `--ignore-path PATTERN`: Ignore files matching a repository-relative glob pattern; repeatable. Each value is one literal pattern (commas are not separators), extends configured `ignore_paths`, and affects all output modes, annotations, and CI failure counts
 - `-h, --help`: Display help information
 - `--no-ci-fail`: Disable non-zero exit when error-level TODOs are found in CI (see below)
+- `--use-head-config`: Let the PR head revision's remote config take precedence over the base revision's. Off by default so a PR cannot loosen its own checks (see [Remote Config Precedence](#remote-config-precedence))
 
 ### Initializing Configuration
 
@@ -187,13 +188,15 @@ Configured TODO types are automatically detected in PR diffs alongside the built
 
 When targeting another repository with `--repo` or a PR URL, remote configuration is resolved with the following precedence:
 
-1. Remote PR head branch config
+1. Remote PR head branch config, only with `--use-head-config`
 2. Remote PR base branch config
 3. Remote default branch config
 4. Global local config, only when no remote config exists
 5. CLI `--severity`, `--ignore`, and `--ignore-path` flags (highest priority)
 
-For each remote scope, `.github/gh-pr-todo.yml` replaces `.gh-pr-todo.yml` entirely. A remote config file replaces the global config entirely; global config is only used as a fallback when no remote config exists.
+The first scope that has a config file wins. By default the PR head revision's config is not read at all, so changes a PR makes to `.gh-pr-todo.yml` or `.github/gh-pr-todo.yml` cannot loosen the checks applied to that same PR; the base revision's config applies instead. Pass `--use-head-config` to check the head revision first (the behavior before this default changed), for example when a trusted PR is meant to be checked against its own config changes.
+
+For each remote scope, `.github/gh-pr-todo.yml` replaces `.gh-pr-todo.yml` entirely. A remote config file replaces the global config entirely; global config is only used as a fallback when no remote config exists. `--use-head-config` has no effect on local runs, which read config from the working tree.
 
 #### Ignoring Marker Types
 

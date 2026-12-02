@@ -2,6 +2,7 @@ package initcmd
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -228,4 +229,414 @@ func TestShouldUseInteractivePromptReturnsFalseForDevNull(t *testing.T) {
 	if ShouldUseInteractivePrompt(devNull, devNull) {
 		t.Fatalf("ShouldUseInteractivePrompt(%s, %s) = true, want false", os.DevNull, os.DevNull)
 	}
+}
+
+func TestPathOptions(t *testing.T) {
+	t.Parallel()
+
+	repoPath := filepath.Join("repo", ".gh-pr-todo.yml")
+	globalPath := filepath.Join("config", "gh-pr-todo", "config.yml")
+
+	t.Run("includes repo and global when both are available", func(t *testing.T) {
+		t.Parallel()
+
+		options := PathOptions(repoPath, nil, globalPath, nil)
+		if len(options) != 2 {
+			t.Fatalf("len(options) = %d, want 2", len(options))
+		}
+		if options[0].Key != "Project (.gh-pr-todo.yml)" {
+			t.Fatalf("first option label = %q, want Project label", options[0].Key)
+		}
+		if options[0].Value != repoPath {
+			t.Fatalf("first option = %q, want repo path %q", options[0].Value, repoPath)
+		}
+		wantGlobalLabel := "Global (" + globalPath + ")"
+		if options[1].Key != wantGlobalLabel {
+			t.Fatalf("second option label = %q, want %q", options[1].Key, wantGlobalLabel)
+		}
+		if options[1].Value != globalPath {
+			t.Fatalf("second option = %q, want global path %q", options[1].Value, globalPath)
+		}
+	})
+
+	t.Run("hides repo option outside git repo", func(t *testing.T) {
+		t.Parallel()
+
+		options := PathOptions(repoPath, errors.New("requires git repo"), globalPath, nil)
+		if len(options) != 1 {
+			t.Fatalf("len(options) = %d, want 1", len(options))
+		}
+		if options[0].Value != globalPath {
+			t.Fatalf("only option = %q, want global path %q", options[0].Value, globalPath)
+		}
+	})
+}
+
+func TestChoosePathText(t *testing.T) {
+	t.Parallel()
+
+	repoPath := filepath.Join("repo", ".gh-pr-todo.yml")
+	globalPath := filepath.Join("config", "gh-pr-todo", "config.yml")
+
+	t.Run("available locations include scoped labels", func(t *testing.T) {
+		t.Parallel()
+
+		var buf bytes.Buffer
+		got, err := ChoosePathText(strings.NewReader("1\n"), &buf, repoPath, nil, globalPath, nil)
+		if err != nil {
+			t.Fatalf("ChoosePathText() unexpected error: %v", err)
+		}
+		if got != repoPath {
+			t.Fatalf("ChoosePathText() = %q, want %q", got, repoPath)
+		}
+		output := buf.String()
+		if !strings.Contains(output, "1) Project (.gh-pr-todo.yml)") {
+			t.Fatalf("output = %q, expected project label", output)
+		}
+		if !strings.Contains(output, "2) Global ("+globalPath+")") {
+			t.Fatalf("output = %q, expected global label", output)
+		}
+	})
+
+	t.Run("unavailable repo location includes scoped message", func(t *testing.T) {
+		t.Parallel()
+
+		var buf bytes.Buffer
+		got, err := ChoosePathText(strings.NewReader("2\n"), &buf, repoPath, errors.New("not inside a Git repository"), globalPath, nil)
+		if err != nil {
+			t.Fatalf("ChoosePathText() unexpected error: %v", err)
+		}
+		if got != globalPath {
+			t.Fatalf("ChoosePathText() = %q, want %q", got, globalPath)
+		}
+		if !strings.Contains(buf.String(), "1) Project (unavailable: not inside a Git repository)") {
+			t.Fatalf("output = %q, expected unavailable project label", buf.String())
+		}
+	})
+
+	t.Run("unavailable global location includes scoped message", func(t *testing.T) {
+		t.Parallel()
+
+		var buf bytes.Buffer
+		_, err := ChoosePathText(strings.NewReader("1\n"), &buf, repoPath, nil, globalPath, errors.New("user config directory is empty"))
+		if err != nil {
+			t.Fatalf("ChoosePathText() unexpected error: %v", err)
+		}
+		if !strings.Contains(buf.String(), "2) Global (unavailable: user config directory not available)") {
+			t.Fatalf("output = %q, expected unavailable global label", buf.String())
+		}
+	})
+
+	t.Run("no available locations returns before prompting", func(t *testing.T) {
+		t.Parallel()
+
+		var buf bytes.Buffer
+		_, err := ChoosePathText(strings.NewReader(""), &buf, repoPath, errors.New("not inside a Git repository"), "", errors.New("user config directory is empty"))
+		if err == nil || !strings.Contains(err.Error(), "no config file location available") {
+			t.Fatalf("ChoosePathText() error = %v, want no location error", err)
+		}
+		if strings.Contains(buf.String(), "Enter selection") {
+			t.Fatalf("output = %q, expected no prompt", buf.String())
+		}
+	})
+
+	t.Run("invalid selection", func(t *testing.T) {
+		t.Parallel()
+
+		var buf bytes.Buffer
+		_, err := ChoosePathText(strings.NewReader("3\n"), &buf, repoPath, nil, globalPath, nil)
+		if err == nil || !strings.Contains(err.Error(), `invalid selection "3"`) {
+			t.Fatalf("ChoosePathText() error = %v, want invalid selection", err)
+		}
+	})
+}
+
+func TestTargetFromFlags(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		repoFlag   bool
+		globalFlag bool
+		want       Target
+		wantErr    string
+	}{
+		{name: "prompt", want: TargetPrompt},
+		{name: "repo", repoFlag: true, want: TargetRepo},
+		{name: "global", globalFlag: true, want: TargetGlobal},
+		{name: "conflict", repoFlag: true, globalFlag: true, wantErr: "cannot use --repo and --global together"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := TargetFromFlags(tt.repoFlag, tt.globalFlag)
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("TargetFromFlags() error = %v, want %q", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("TargetFromFlags() unexpected error: %v", err)
+			}
+			if got != tt.want {
+				t.Fatalf("TargetFromFlags() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestCommandRun(t *testing.T) {
+	t.Run("selection 1 creates repo config", func(t *testing.T) {
+		repoRoot := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(repoRoot, ".git"), 0755); err != nil {
+			t.Fatalf("MkdirAll() error: %v", err)
+		}
+
+		var buf bytes.Buffer
+		in := strings.NewReader("1\n")
+		err := (Command{}).run(in, &buf, repoRoot, t.TempDir(), false, TargetPrompt)
+		if err != nil {
+			t.Fatalf("(Command{}).run() unexpected error: %v", err)
+		}
+
+		wantPath := filepath.Join(repoRoot, ".gh-pr-todo.yml")
+		if _, err := os.Stat(wantPath); err != nil {
+			t.Fatalf("expected file at %s: %v", wantPath, err)
+		}
+		if !strings.Contains(buf.String(), "Created") {
+			t.Fatalf("output = %q, expected success message", buf.String())
+		}
+	})
+
+	t.Run("selection 2 creates global config", func(t *testing.T) {
+		userConfigDir := t.TempDir()
+		var buf bytes.Buffer
+		in := strings.NewReader("2\n")
+		err := (Command{}).run(in, &buf, t.TempDir(), userConfigDir, false, TargetPrompt)
+		if err != nil {
+			t.Fatalf("(Command{}).run() unexpected error: %v", err)
+		}
+
+		wantPath := filepath.Join(userConfigDir, "gh-pr-todo", "config.yml")
+		if _, err := os.Stat(wantPath); err != nil {
+			t.Fatalf("expected file at %s: %v", wantPath, err)
+		}
+		if !strings.Contains(buf.String(), "Created") {
+			t.Fatalf("output = %q, expected success message", buf.String())
+		}
+	})
+
+	t.Run("repo target creates repo config without prompt", func(t *testing.T) {
+		repoRoot := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(repoRoot, ".git"), 0755); err != nil {
+			t.Fatalf("MkdirAll() error: %v", err)
+		}
+
+		var buf bytes.Buffer
+		err := (Command{}).run(strings.NewReader(""), &buf, repoRoot, t.TempDir(), false, TargetRepo)
+		if err != nil {
+			t.Fatalf("(Command{}).run() unexpected error: %v", err)
+		}
+
+		wantPath := filepath.Join(repoRoot, ".gh-pr-todo.yml")
+		if _, err := os.Stat(wantPath); err != nil {
+			t.Fatalf("expected file at %s: %v", wantPath, err)
+		}
+		if strings.Contains(buf.String(), "Enter selection") {
+			t.Fatalf("output = %q, expected no prompt", buf.String())
+		}
+	})
+
+	t.Run("global target creates global config without prompt", func(t *testing.T) {
+		userConfigDir := t.TempDir()
+		var buf bytes.Buffer
+		err := (Command{}).run(strings.NewReader(""), &buf, filepath.Join(t.TempDir(), "missing"), userConfigDir, false, TargetGlobal)
+		if err != nil {
+			t.Fatalf("(Command{}).run() unexpected error: %v", err)
+		}
+
+		wantPath := filepath.Join(userConfigDir, "gh-pr-todo", "config.yml")
+		if _, err := os.Stat(wantPath); err != nil {
+			t.Fatalf("expected file at %s: %v", wantPath, err)
+		}
+		if strings.Contains(buf.String(), "Enter selection") {
+			t.Fatalf("output = %q, expected no prompt", buf.String())
+		}
+	})
+
+	t.Run("repo target outside repo returns error without prompt", func(t *testing.T) {
+		var buf bytes.Buffer
+		err := (Command{}).run(strings.NewReader(""), &buf, t.TempDir(), t.TempDir(), false, TargetRepo)
+		if err == nil || !strings.Contains(err.Error(), "Git repository") {
+			t.Fatalf("(Command{}).run() error = %v, want Git repository error", err)
+		}
+		if strings.Contains(buf.String(), "Enter selection") {
+			t.Fatalf("output = %q, expected no prompt", buf.String())
+		}
+	})
+
+	t.Run("global target without user config dir returns error without prompt", func(t *testing.T) {
+		var buf bytes.Buffer
+		err := (Command{}).run(strings.NewReader(""), &buf, filepath.Join(t.TempDir(), "missing"), "", false, TargetGlobal)
+		if err == nil || !strings.Contains(err.Error(), "user config directory not available") {
+			t.Fatalf("(Command{}).run() error = %v, want user config dir error", err)
+		}
+		if strings.Contains(buf.String(), "Enter selection") {
+			t.Fatalf("output = %q, expected no prompt", buf.String())
+		}
+	})
+
+	t.Run("selection without trailing newline is accepted", func(t *testing.T) {
+		userConfigDir := t.TempDir()
+		var buf bytes.Buffer
+		in := strings.NewReader("2")
+		err := (Command{}).run(in, &buf, t.TempDir(), userConfigDir, false, TargetPrompt)
+		if err != nil {
+			t.Fatalf("(Command{}).run() unexpected error: %v", err)
+		}
+
+		wantPath := filepath.Join(userConfigDir, "gh-pr-todo", "config.yml")
+		if _, err := os.Stat(wantPath); err != nil {
+			t.Fatalf("expected file at %s: %v", wantPath, err)
+		}
+	})
+
+	t.Run("existing file without force returns error", func(t *testing.T) {
+		repoRoot := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(repoRoot, ".git"), 0755); err != nil {
+			t.Fatalf("MkdirAll() error: %v", err)
+		}
+		// Create the config file first
+		configPath := filepath.Join(repoRoot, ".gh-pr-todo.yml")
+		if err := os.WriteFile(configPath, []byte("original"), 0644); err != nil {
+			t.Fatalf("WriteFile() error: %v", err)
+		}
+
+		var buf bytes.Buffer
+		in := strings.NewReader("1\n")
+		err := (Command{}).run(in, &buf, repoRoot, t.TempDir(), false, TargetPrompt)
+		if err == nil {
+			t.Fatal("(Command{}).run() expected error for existing file without force")
+		}
+		if !strings.Contains(err.Error(), "--force") {
+			t.Fatalf("(Command{}).run() error = %q, expected to mention --force", err.Error())
+		}
+		// Content preserved
+		data, err := os.ReadFile(configPath)
+		if err != nil {
+			t.Fatalf("ReadFile() error: %v", err)
+		}
+		if string(data) != "original" {
+			t.Fatalf("expected preserved content %q, got %q", "original", string(data))
+		}
+	})
+
+	t.Run("existing narrow repo config returns error", func(t *testing.T) {
+		repoRoot := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(repoRoot, ".git"), 0755); err != nil {
+			t.Fatalf("MkdirAll() error: %v", err)
+		}
+		narrowDir := filepath.Join(repoRoot, ".github")
+		if err := os.MkdirAll(narrowDir, 0755); err != nil {
+			t.Fatalf("MkdirAll() error: %v", err)
+		}
+		narrowPath := filepath.Join(narrowDir, "gh-pr-todo.yml")
+		if err := os.WriteFile(narrowPath, []byte("original"), 0644); err != nil {
+			t.Fatalf("WriteFile() error: %v", err)
+		}
+
+		var buf bytes.Buffer
+		in := strings.NewReader("1\n")
+		err := (Command{}).run(in, &buf, repoRoot, t.TempDir(), false, TargetPrompt)
+		if err == nil {
+			t.Fatal("(Command{}).run() expected error for existing narrow repo config")
+		}
+		if !strings.Contains(err.Error(), narrowPath) || !strings.Contains(err.Error(), "takes precedence") {
+			t.Fatalf("(Command{}).run() error = %q, expected narrow config precedence message", err.Error())
+		}
+		rootPath := filepath.Join(repoRoot, ".gh-pr-todo.yml")
+		if _, err := os.Stat(rootPath); !os.IsNotExist(err) {
+			t.Fatalf("root config should not be created, stat err = %v", err)
+		}
+	})
+
+	t.Run("existing file with force overwrites", func(t *testing.T) {
+		repoRoot := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(repoRoot, ".git"), 0755); err != nil {
+			t.Fatalf("MkdirAll() error: %v", err)
+		}
+		// Create the config file first
+		configPath := filepath.Join(repoRoot, ".gh-pr-todo.yml")
+		if err := os.WriteFile(configPath, []byte("original"), 0644); err != nil {
+			t.Fatalf("WriteFile() error: %v", err)
+		}
+
+		var buf bytes.Buffer
+		in := strings.NewReader("1\n")
+		err := (Command{}).run(in, &buf, repoRoot, t.TempDir(), true, TargetPrompt)
+		if err != nil {
+			t.Fatalf("(Command{}).run() with force unexpected error: %v", err)
+		}
+		// Content should be default config now
+		data, err := os.ReadFile(configPath)
+		if err != nil {
+			t.Fatalf("ReadFile() error: %v", err)
+		}
+		cfg, err := config.Parse(data, configPath)
+		if err != nil {
+			t.Fatalf("Parse(overwritten) error: %v", err)
+		}
+		if cfg.Severities["TODO"] != todotype.SeverityNotice {
+			t.Fatalf("expected TODO=notice after overwrite, got %v", cfg.Severities["TODO"])
+		}
+	})
+
+	t.Run("invalid selection returns error", func(t *testing.T) {
+		var buf bytes.Buffer
+		in := strings.NewReader("3\n")
+		err := (Command{}).run(in, &buf, t.TempDir(), t.TempDir(), false, TargetPrompt)
+		if err == nil {
+			t.Fatal("(Command{}).run() expected error for invalid selection")
+		}
+		if !strings.Contains(err.Error(), "invalid selection") {
+			t.Fatalf("(Command{}).run() error = %q, expected 'invalid selection'", err.Error())
+		}
+	})
+
+	t.Run("EOF returns error", func(t *testing.T) {
+		var buf bytes.Buffer
+		in := strings.NewReader("") // EOF on first read
+		err := (Command{}).run(in, &buf, t.TempDir(), t.TempDir(), false, TargetPrompt)
+		if err == nil {
+			t.Fatal("(Command{}).run() expected error for EOF")
+		}
+	})
+
+	t.Run("empty input returns error", func(t *testing.T) {
+		var buf bytes.Buffer
+		in := strings.NewReader("\n") // Just newline = empty after trim
+		err := (Command{}).run(in, &buf, t.TempDir(), t.TempDir(), false, TargetPrompt)
+		if err == nil {
+			t.Fatal("(Command{}).run() expected error for empty input")
+		}
+		if !strings.Contains(err.Error(), "no input") {
+			t.Fatalf("(Command{}).run() error = %q, expected 'no input'", err.Error())
+		}
+	})
+
+	t.Run("local selection outside repo returns error", func(t *testing.T) {
+		var buf bytes.Buffer
+		in := strings.NewReader("1\n")
+		cwd := t.TempDir() // No .git directory
+		err := (Command{}).run(in, &buf, cwd, t.TempDir(), false, TargetPrompt)
+		if err == nil {
+			t.Fatal("(Command{}).run() expected error for local outside repo")
+		}
+		if !strings.Contains(err.Error(), "Git repository") {
+			t.Fatalf("(Command{}).run() error = %q, expected 'Git repository'", err.Error())
+		}
+	})
 }

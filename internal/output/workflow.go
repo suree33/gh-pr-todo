@@ -2,23 +2,23 @@ package output
 
 import (
 	"fmt"
+	"io"
 	"strings"
 
 	"github.com/Suree33/gh-pr-todo/internal/todotype"
 	"github.com/Suree33/gh-pr-todo/pkg/types"
-	"github.com/fatih/color"
 )
 
 // PrintWorkflowCommands writes a GitHub Actions workflow command annotation
 // for each TODO so that they show up in the PR/check-run UI.
 //
 // See https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-commands
-func PrintWorkflowCommands(todos []types.TODO, policy todotype.Policy) {
+func PrintWorkflowCommands(w io.Writer, todos []types.TODO, policy todotype.Policy) {
 	for _, todo := range todos {
 		if policy.IsIgnored(todo.Type) {
 			continue
 		}
-		fmt.Fprintf(color.Output, "::%s file=%s,line=%d,title=%s::%s\n",
+		fmt.Fprintf(w, "::%s file=%s,line=%d,title=%s::%s\n",
 			workflowCommandFor(todo.Type, policy),
 			escapeWorkflowProperty(todo.Filename),
 			todo.Line,

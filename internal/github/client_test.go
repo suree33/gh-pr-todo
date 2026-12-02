@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"reflect"
 	"strings"
 	"sync"
@@ -15,22 +14,18 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Suree33/gh-pr-todo/internal/config"
-	"github.com/Suree33/gh-pr-todo/internal/todotype"
-	"github.com/Suree33/gh-pr-todo/pkg/types"
 	"github.com/cli/go-gh/v2/pkg/api"
 )
 
-// defaultTypes is used as the todoTypes argument in CollectTODOs calls.
-var defaultTypes = todotype.DefaultTypes()
-
 func TestNewClient(t *testing.T) {
+	t.Parallel()
 	if NewClient() == nil {
 		t.Fatal("NewClient() = nil, expected non-nil")
 	}
 }
 
 func TestPRMetaHeadRepositoryNameWithOwner(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name     string
 		payload  string
@@ -95,26 +90,6 @@ func TestPRMetaHeadRepositoryNameWithOwner(t *testing.T) {
 	}
 }
 
-// withGhExec swaps the package-level ghExec for the duration of a test.
-// Tests that use this helper MUST NOT call t.Parallel(): the swap is a
-// global mutation and would race with concurrent subtests.
-func withGhExec(t *testing.T, fn func(args ...string) (bytes.Buffer, bytes.Buffer, error)) {
-	t.Helper()
-	original := ghExec
-	ghExec = fn
-	t.Cleanup(func() { ghExec = original })
-}
-
-// withRESTClientFactory swaps the package-level REST client factory for the
-// duration of a test. Tests that use this helper MUST NOT call t.Parallel():
-// the swap is a global mutation and would race with concurrent subtests.
-func withRESTClientFactory(t *testing.T, fn func(host string) (restClient, error)) {
-	t.Helper()
-	original := newRESTClient
-	newRESTClient = fn
-	t.Cleanup(func() { newRESTClient = original })
-}
-
 type fakeRESTRequest struct {
 	method string
 	path   string
@@ -158,35 +133,8 @@ func restHTTPError(status int, message string) error {
 	return &api.HTTPError{StatusCode: status, Message: message}
 }
 
-// captureStderr redirects os.Stderr while fn runs and returns the captured
-// output. Like withGhExec it mutates a global, so callers must not use
-// t.Parallel().
-func captureStderr(t *testing.T, fn func()) string {
-	t.Helper()
-	original := os.Stderr
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatalf("os.Pipe() error = %v", err)
-	}
-	os.Stderr = w
-	defer func() { os.Stderr = original }()
-
-	fn()
-
-	if err := w.Close(); err != nil {
-		t.Fatalf("w.Close() error = %v", err)
-	}
-	out, err := io.ReadAll(r)
-	if err != nil {
-		t.Fatalf("io.ReadAll() error = %v", err)
-	}
-	if err := r.Close(); err != nil {
-		t.Fatalf("r.Close() error = %v", err)
-	}
-	return string(out)
-}
-
 func TestFetchDiff(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name        string
 		repo        string
@@ -229,7 +177,7 @@ func TestFetchDiff(t *testing.T) {
 			stdout:      "ok",
 			stderr:      "deprecation notice",
 			wantOut:     "ok",
-			wantWarning: "Warning: deprecation notice\n",
+			wantWarning: "deprecation notice",
 			wantArgs:    []string{"pr", "diff"},
 		},
 	}
@@ -237,17 +185,13 @@ func TestFetchDiff(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var gotArgs []string
-			withGhExec(t, func(args ...string) (bytes.Buffer, bytes.Buffer, error) {
+			execOption := WithExec(func(args ...string) (bytes.Buffer, bytes.Buffer, error) {
 				gotArgs = args
 				return *bytes.NewBufferString(tt.stdout), *bytes.NewBufferString(tt.stderr), tt.execErr
 			})
 
-			c := NewClient()
-			var got string
-			var gotErr error
-			stderrOut := captureStderr(t, func() {
-				got, gotErr = c.FetchDiff(tt.repo, tt.pr)
-			})
+			c := NewClient(execOption)
+			got, gotWarning, gotErr := c.FetchDiff(tt.repo, tt.pr)
 
 			if tt.wantErr != "" {
 				if gotErr == nil {
@@ -256,8 +200,8 @@ func TestFetchDiff(t *testing.T) {
 				if gotErr.Error() != tt.wantErr {
 					t.Fatalf("FetchDiff() error = %q, expected %q", gotErr.Error(), tt.wantErr)
 				}
-				if stderrOut != "" {
-					t.Fatalf("stderr = %q, expected empty on error path", stderrOut)
+				if gotWarning != "" {
+					t.Fatalf("warning = %q, expected empty on error path", gotWarning)
 				}
 				return
 			}
@@ -270,19 +214,17 @@ func TestFetchDiff(t *testing.T) {
 			if tt.wantArgs != nil && !reflect.DeepEqual(gotArgs, tt.wantArgs) {
 				t.Fatalf("ghExec args = %v, expected %v", gotArgs, tt.wantArgs)
 			}
-			if tt.wantWarning != "" && !strings.Contains(stderrOut, tt.wantWarning) {
-				t.Fatalf("stderr = %q, expected to contain %q", stderrOut, tt.wantWarning)
-			}
-			if tt.wantWarning == "" && stderrOut != "" {
-				t.Fatalf("stderr = %q, expected empty", stderrOut)
+			if gotWarning != tt.wantWarning {
+				t.Fatalf("warning = %q, expected %q", gotWarning, tt.wantWarning)
 			}
 		})
 	}
 }
 
 func TestFetchRemoteConfigRefs(t *testing.T) {
+	t.Parallel()
 	var calls [][]string
-	withGhExec(t, func(args ...string) (bytes.Buffer, bytes.Buffer, error) {
+	execOption := WithExec(func(args ...string) (bytes.Buffer, bytes.Buffer, error) {
 		copied := append([]string(nil), args...)
 		calls = append(calls, copied)
 		switch len(calls) {
@@ -295,7 +237,7 @@ func TestFetchRemoteConfigRefs(t *testing.T) {
 		}
 	})
 
-	refs, err := NewClient().FetchRemoteConfigRefs("github.example.com/owner/repo", "42")
+	refs, err := NewClient(execOption).FetchRemoteConfigRefs("github.example.com/owner/repo", "42")
 	if err != nil {
 		t.Fatalf("FetchRemoteConfigRefs() unexpected error: %v", err)
 	}
@@ -315,7 +257,8 @@ func TestFetchRemoteConfigRefs(t *testing.T) {
 }
 
 func TestFetchRemoteConfigRefsOlderGH(t *testing.T) {
-	withGhExec(t, func(args ...string) (bytes.Buffer, bytes.Buffer, error) {
+	t.Parallel()
+	execOption := WithExec(func(args ...string) (bytes.Buffer, bytes.Buffer, error) {
 		switch args[0] {
 		case "repo":
 			return *bytes.NewBufferString(`{"defaultBranchRef":{"name":"main"},"nameWithOwner":"owner/repo"}`), bytes.Buffer{}, nil
@@ -326,7 +269,7 @@ func TestFetchRemoteConfigRefsOlderGH(t *testing.T) {
 		}
 	})
 
-	refs, err := NewClient().FetchRemoteConfigRefs("github.example.com/owner/repo", "42")
+	refs, err := NewClient(execOption).FetchRemoteConfigRefs("github.example.com/owner/repo", "42")
 	if err != nil {
 		t.Fatalf("FetchRemoteConfigRefs() unexpected error: %v", err)
 	}
@@ -336,6 +279,7 @@ func TestFetchRemoteConfigRefsOlderGH(t *testing.T) {
 }
 
 func TestFetchFileAtRef(t *testing.T) {
+	t.Parallel()
 	t.Run("fetches raw content with escaped path and ref", func(t *testing.T) {
 		var gotHost string
 		var gotBody *trackingBody
@@ -350,12 +294,12 @@ func TestFetchFileAtRef(t *testing.T) {
 			gotBody = body
 			return response, nil
 		}}
-		withRESTClientFactory(t, func(host string) (restClient, error) {
+		restOption := WithRESTClientFactory(func(host string) (RESTClient, error) {
 			gotHost = host
 			return client, nil
 		})
 
-		got, found, err := NewClient().FetchFileAtRef("owner/repo", ".github/gh pr-todo.yml", "feature/config")
+		got, found, err := NewClient(restOption).FetchFileAtRef("owner/repo", ".github/gh pr-todo.yml", "feature/config")
 		if err != nil {
 			t.Fatalf("FetchFileAtRef() unexpected error: %v", err)
 		}
@@ -382,12 +326,12 @@ func TestFetchFileAtRef(t *testing.T) {
 			response, _ := newRESTResponse([]byte("severity: {}\n"))
 			return response, nil
 		}}
-		withRESTClientFactory(t, func(host string) (restClient, error) {
+		restOption := WithRESTClientFactory(func(host string) (RESTClient, error) {
 			gotHost = host
 			return client, nil
 		})
 
-		_, found, err := NewClient().FetchFileAtRef("github.example.com/owner/repo", ".gh-pr-todo.yml", "main")
+		_, found, err := NewClient(restOption).FetchFileAtRef("github.example.com/owner/repo", ".gh-pr-todo.yml", "main")
 		if err != nil {
 			t.Fatalf("FetchFileAtRef() unexpected error: %v", err)
 		}
@@ -403,11 +347,11 @@ func TestFetchFileAtRef(t *testing.T) {
 		client := &fakeRESTClient{handler: func(string, string) (*http.Response, error) {
 			return nil, restHTTPError(http.StatusNotFound, "Not Found")
 		}}
-		withRESTClientFactory(t, func(string) (restClient, error) {
+		restOption := WithRESTClientFactory(func(string) (RESTClient, error) {
 			return client, nil
 		})
 
-		got, found, err := NewClient().FetchFileAtRef("owner/repo", ".gh-pr-todo.yml", "main")
+		got, found, err := NewClient(restOption).FetchFileAtRef("owner/repo", ".gh-pr-todo.yml", "main")
 		if err != nil {
 			t.Fatalf("FetchFileAtRef() unexpected error: %v", err)
 		}
@@ -423,11 +367,11 @@ func TestFetchFileAtRef(t *testing.T) {
 		client := &fakeRESTClient{handler: func(string, string) (*http.Response, error) {
 			return nil, restHTTPError(http.StatusInternalServerError, "server error")
 		}}
-		withRESTClientFactory(t, func(string) (restClient, error) {
+		restOption := WithRESTClientFactory(func(string) (RESTClient, error) {
 			return client, nil
 		})
 
-		_, found, err := NewClient().FetchFileAtRef("owner/repo", ".gh-pr-todo.yml", "feature/config")
+		_, found, err := NewClient(restOption).FetchFileAtRef("owner/repo", ".gh-pr-todo.yml", "feature/config")
 		if found {
 			t.Fatal("FetchFileAtRef() found = true, expected false")
 		}
@@ -442,112 +386,72 @@ func TestFetchFileAtRef(t *testing.T) {
 	})
 }
 
-func TestRemoteScanReusesOneRESTClient(t *testing.T) {
-	var ghCalls [][]string
-	withGhExec(t, func(args ...string) (bytes.Buffer, bytes.Buffer, error) {
-		ghCalls = append(ghCalls, append([]string(nil), args...))
-		switch {
-		case args[0] == "repo" && args[1] == "view":
-			return *bytes.NewBufferString(`{"defaultBranchRef":{"name":"main"},"nameWithOwner":"owner/repo"}`), bytes.Buffer{}, nil
-		case args[0] == "pr" && args[1] == "view":
-			return *bytes.NewBufferString(`{"baseRefName":"main","headRefOid":"abc123","headRepository":{"nameWithOwner":"owner/repo"}}`), bytes.Buffer{}, nil
-		case args[0] == "pr" && args[1] == "diff":
-			return *bytes.NewBufferString(sampleDiff), bytes.Buffer{}, nil
-		default:
-			return bytes.Buffer{}, bytes.Buffer{}, fmt.Errorf("unexpected ghExec call: %v", args)
-		}
-	})
+func TestClientReusesOneRESTClientPerHost(t *testing.T) {
+	t.Parallel()
 
-	factoryCalls := 0
-	client := &fakeRESTClient{handler: func(method, path string) (*http.Response, error) {
+	execOption := WithExec(func(args ...string) (bytes.Buffer, bytes.Buffer, error) {
+		return *bytes.NewBufferString(`{"headRefOid":"abc123","headRepository":{"nameWithOwner":"owner/repo"}}`), bytes.Buffer{}, nil
+	})
+	rest := &fakeRESTClient{handler: func(method, path string) (*http.Response, error) {
 		if method != http.MethodGet {
 			t.Errorf("REST method = %q, expected %q", method, http.MethodGet)
 		}
-		if path == "repos/owner/repo/contents/foo.go?ref=abc123" {
-			response, _ := newRESTResponse([]byte("package foo\n// TODO: add bar\n"))
-			return response, nil
-		}
-		return nil, restHTTPError(http.StatusNotFound, "Not Found")
+		response, _ := newRESTResponse([]byte("contents"))
+		return response, nil
 	}}
-	withRESTClientFactory(t, func(string) (restClient, error) {
+	factoryCalls := 0
+	restOption := WithRESTClientFactory(func(host string) (RESTClient, error) {
 		factoryCalls++
-		return client, nil
+		return rest, nil
 	})
+	client := NewClient(execOption, restOption)
 
-	scanClient := NewClient()
-	cfg, err := config.LoadRemote(scanClient, "owner/repo", "42")
-	if err != nil {
-		t.Fatalf("LoadRemote() unexpected error: %v", err)
+	for i := 0; i < 2; i++ {
+		if _, found, err := client.FetchFileAtRef("owner/repo", ".gh-pr-todo.yml", "main"); err != nil || !found {
+			t.Fatalf("FetchFileAtRef() = found %v, err %v; expected found without error", found, err)
+		}
 	}
-	if cfg.Found {
-		t.Fatal("LoadRemote() Found = true, expected false")
-	}
-	todos, err := CollectTODOs(scanClient, "owner/repo", "42", defaultTypes)
-	if err != nil {
-		t.Fatalf("CollectTODOs() unexpected error: %v", err)
-	}
-	if len(todos) != 1 {
-		t.Fatalf("CollectTODOs() returned %d TODOs, expected 1", len(todos))
-	}
-
-	if len(ghCalls) != 4 {
-		t.Fatalf("gh subprocess count = %d, expected 4: %v", len(ghCalls), ghCalls)
+	if _, err := client.FetchFilesAtPRHead("owner/repo", "42", []string{"foo.go"}); err != nil {
+		t.Fatalf("FetchFilesAtPRHead() unexpected error: %v", err)
 	}
 	if factoryCalls != 1 {
 		t.Fatalf("REST client factory count = %d, expected 1", factoryCalls)
 	}
-	requests := client.requestsSnapshot()
-	wantPaths := []string{
-		"repos/owner/repo/contents/.github/gh-pr-todo.yml?ref=abc123",
-		"repos/owner/repo/contents/.gh-pr-todo.yml?ref=abc123",
-		"repos/owner/repo/contents/.github/gh-pr-todo.yml?ref=main",
-		"repos/owner/repo/contents/.gh-pr-todo.yml?ref=main",
-		"repos/owner/repo/contents/foo.go?ref=abc123",
-	}
-	if len(requests) != len(wantPaths) {
-		t.Fatalf("REST request count = %d, expected %d: %v", len(requests), len(wantPaths), requests)
-	}
-	for i, want := range wantPaths {
-		if requests[i].path != want {
-			t.Fatalf("REST request %d path = %q, expected %q", i, requests[i].path, want)
-		}
+	if requests := rest.requestsSnapshot(); len(requests) != 3 {
+		t.Fatalf("REST request count = %d, expected 3: %v", len(requests), requests)
 	}
 }
 
-const sampleDiff = `diff --git a/foo.go b/foo.go
-index 0000000..1111111 100644
---- a/foo.go
-+++ b/foo.go
-@@ -1,1 +1,2 @@
- package foo
-+// TODO: add bar
-`
+func TestFetchFilesAtPRHeadEmptyPathsSkipsLookup(t *testing.T) {
+	t.Parallel()
 
-const twoFileDiff = `diff --git a/foo.go b/foo.go
-index 0000000..1111111 100644
---- a/foo.go
-+++ b/foo.go
-@@ -1,1 +1,2 @@
- package foo
-+// TODO: add bar
-diff --git a/bar.go b/bar.go
-index 0000000..2222222 100644
---- a/bar.go
-+++ b/bar.go
-@@ -1,1 +1,2 @@
- package bar
-+// TODO: add baz
-`
+	execOption := WithExec(func(args ...string) (bytes.Buffer, bytes.Buffer, error) {
+		t.Fatalf("unexpected gh exec call for empty paths: %v", args)
+		return bytes.Buffer{}, bytes.Buffer{}, nil
+	})
+	restOption := WithRESTClientFactory(func(host string) (RESTClient, error) {
+		t.Fatalf("unexpected REST client construction for empty paths: %q", host)
+		return nil, nil
+	})
+	got, err := NewClient(execOption, restOption).FetchFilesAtPRHead("o/r", "1", nil)
+	if err != nil {
+		t.Fatalf("FetchFilesAtPRHead() unexpected error = %v", err)
+	}
+	if got == nil || len(got) != 0 {
+		t.Fatalf("FetchFilesAtPRHead() = %v, expected empty non-nil map", got)
+	}
+}
 
-func TestFetchChangedFileContents(t *testing.T) {
+func TestFetchFilesAtPRHead(t *testing.T) {
+	t.Parallel()
 	metaJSON := `{"headRefOid":"abc123","headRepository":{"nameWithOwner":"o/r"}}`
 
 	t.Run("returns pr view exec error", func(t *testing.T) {
-		withGhExec(t, func(args ...string) (bytes.Buffer, bytes.Buffer, error) {
+		execOption := WithExec(func(args ...string) (bytes.Buffer, bytes.Buffer, error) {
 			return bytes.Buffer{}, bytes.Buffer{}, errors.New("boom")
 		})
-		c := NewClient()
-		got, err := c.FetchChangedFileContents("", "", sampleDiff, defaultTypes)
+		c := NewClient(execOption)
+		got, err := c.FetchFilesAtPRHead("", "", []string{"foo.go"})
 		if err == nil || err.Error() != "boom" {
 			t.Fatalf("expected boom error, got %v", err)
 		}
@@ -557,22 +461,22 @@ func TestFetchChangedFileContents(t *testing.T) {
 	})
 
 	t.Run("invalid json", func(t *testing.T) {
-		withGhExec(t, func(args ...string) (bytes.Buffer, bytes.Buffer, error) {
+		execOption := WithExec(func(args ...string) (bytes.Buffer, bytes.Buffer, error) {
 			return *bytes.NewBufferString("not-json"), bytes.Buffer{}, nil
 		})
-		c := NewClient()
-		_, err := c.FetchChangedFileContents("", "", sampleDiff, defaultTypes)
+		c := NewClient(execOption)
+		_, err := c.FetchFilesAtPRHead("", "", []string{"foo.go"})
 		if err == nil {
 			t.Fatal("expected json error, got nil")
 		}
 	})
 
 	t.Run("empty meta", func(t *testing.T) {
-		withGhExec(t, func(args ...string) (bytes.Buffer, bytes.Buffer, error) {
+		execOption := WithExec(func(args ...string) (bytes.Buffer, bytes.Buffer, error) {
 			return *bytes.NewBufferString(`{}`), bytes.Buffer{}, nil
 		})
-		c := NewClient()
-		_, err := c.FetchChangedFileContents("", "", sampleDiff, defaultTypes)
+		c := NewClient(execOption)
+		_, err := c.FetchFilesAtPRHead("", "", []string{"foo.go"})
 		if err == nil || err.Error() != "could not determine PR head" {
 			t.Fatalf("expected PR head error, got %v", err)
 		}
@@ -580,7 +484,7 @@ func TestFetchChangedFileContents(t *testing.T) {
 
 	t.Run("success with repo and pr", func(t *testing.T) {
 		var calls [][]string
-		withGhExec(t, func(args ...string) (bytes.Buffer, bytes.Buffer, error) {
+		execOption := WithExec(func(args ...string) (bytes.Buffer, bytes.Buffer, error) {
 			calls = append(calls, args)
 			return *bytes.NewBufferString(metaJSON), bytes.Buffer{}, nil
 		})
@@ -595,12 +499,12 @@ func TestFetchChangedFileContents(t *testing.T) {
 			response, _ := newRESTResponse([]byte("file contents"))
 			return response, nil
 		}}
-		withRESTClientFactory(t, func(host string) (restClient, error) {
+		restOption := WithRESTClientFactory(func(host string) (RESTClient, error) {
 			gotHost = host
 			return client, nil
 		})
-		c := NewClient()
-		got, err := c.FetchChangedFileContents("o/r", "1", sampleDiff, defaultTypes)
+		c := NewClient(execOption, restOption)
+		got, err := c.FetchFilesAtPRHead("o/r", "1", []string{"foo.go"})
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -625,14 +529,13 @@ func TestFetchChangedFileContents(t *testing.T) {
 	})
 
 	t.Run("fetches changed files with bounded concurrency", func(t *testing.T) {
-		var diff strings.Builder
+		paths := make([]string, 0, 16)
 		for i := range 16 {
-			name := fmt.Sprintf("file%d.go", i)
-			fmt.Fprintf(&diff, "diff --git a/%s b/%s\n--- a/%s\n+++ b/%s\n@@ -1 +1 @@\n-old\n+// TODO: new\n", name, name, name, name)
+			paths = append(paths, fmt.Sprintf("file%d.go", i))
 		}
 
 		var active, maxActive atomic.Int32
-		withGhExec(t, func(args ...string) (bytes.Buffer, bytes.Buffer, error) {
+		execOption := WithExec(func(args ...string) (bytes.Buffer, bytes.Buffer, error) {
 			return *bytes.NewBufferString(metaJSON), bytes.Buffer{}, nil
 		})
 		client := &fakeRESTClient{handler: func(method, path string) (*http.Response, error) {
@@ -651,19 +554,19 @@ func TestFetchChangedFileContents(t *testing.T) {
 			response, _ := newRESTResponse([]byte("file contents"))
 			return response, nil
 		}}
-		withRESTClientFactory(t, func(host string) (restClient, error) {
+		restOption := WithRESTClientFactory(func(host string) (RESTClient, error) {
 			if host != "" {
 				t.Errorf("REST host = %q, expected default host", host)
 			}
 			return client, nil
 		})
 
-		got, err := NewClient().FetchChangedFileContents("o/r", "1", diff.String(), defaultTypes)
+		got, err := NewClient(execOption, restOption).FetchFilesAtPRHead("o/r", "1", paths)
 		if err != nil {
-			t.Fatalf("FetchChangedFileContents() unexpected error: %v", err)
+			t.Fatalf("FetchFilesAtPRHead() unexpected error: %v", err)
 		}
 		if len(got) != 16 {
-			t.Fatalf("FetchChangedFileContents() returned %d files, expected 16", len(got))
+			t.Fatalf("FetchFilesAtPRHead() returned %d files, expected 16", len(got))
 		}
 		if maxActive.Load() != maxConcurrentFileFetches {
 			t.Fatalf("maximum concurrent file fetches = %d, expected %d", maxActive.Load(), maxConcurrentFileFetches)
@@ -672,7 +575,7 @@ func TestFetchChangedFileContents(t *testing.T) {
 
 	t.Run("escapes changed file path and ref when fetching raw contents", func(t *testing.T) {
 		metaJSON := `{"headRefOid":"feature/sha","headRepository":{"nameWithOwner":"o/r"}}`
-		withGhExec(t, func(args ...string) (bytes.Buffer, bytes.Buffer, error) {
+		execOption := WithExec(func(args ...string) (bytes.Buffer, bytes.Buffer, error) {
 			return *bytes.NewBufferString(metaJSON), bytes.Buffer{}, nil
 		})
 		client := &fakeRESTClient{handler: func(method, path string) (*http.Response, error) {
@@ -684,22 +587,14 @@ func TestFetchChangedFileContents(t *testing.T) {
 			return response, nil
 		}}
 		var gotHost string
-		withRESTClientFactory(t, func(host string) (restClient, error) {
+		restOption := WithRESTClientFactory(func(host string) (RESTClient, error) {
 			gotHost = host
 			return client, nil
 		})
 
-		diffWithEscapedPath := `diff --git a/.github/gh pr-todo.yml b/.github/gh pr-todo.yml
-index 0000000..1111111 100644
---- a/.github/gh pr-todo.yml
-+++ b/.github/gh pr-todo.yml
-@@ -1,1 +1,2 @@
- severity:
-+  # TODO: error
-`
-		got, err := NewClient().FetchChangedFileContents("github.example.com/o/r", "1", diffWithEscapedPath, defaultTypes)
+		got, err := NewClient(execOption, restOption).FetchFilesAtPRHead("github.example.com/o/r", "1", []string{".github/gh pr-todo.yml"})
 		if err != nil {
-			t.Fatalf("FetchChangedFileContents() unexpected error: %v", err)
+			t.Fatalf("FetchFilesAtPRHead() unexpected error: %v", err)
 		}
 		if string(got[".github/gh pr-todo.yml"]) != "file contents" {
 			t.Fatalf("got %v", got)
@@ -715,7 +610,7 @@ index 0000000..1111111 100644
 	})
 
 	t.Run("partial failure returns error and partial files", func(t *testing.T) {
-		withGhExec(t, func(args ...string) (bytes.Buffer, bytes.Buffer, error) {
+		execOption := WithExec(func(args ...string) (bytes.Buffer, bytes.Buffer, error) {
 			return *bytes.NewBufferString(metaJSON), bytes.Buffer{}, nil
 		})
 		client := &fakeRESTClient{handler: func(method, path string) (*http.Response, error) {
@@ -725,14 +620,14 @@ index 0000000..1111111 100644
 			}
 			return nil, restHTTPError(http.StatusNotFound, "Not Found")
 		}}
-		withRESTClientFactory(t, func(host string) (restClient, error) {
+		restOption := WithRESTClientFactory(func(host string) (RESTClient, error) {
 			if host != "" {
 				t.Errorf("REST host = %q, expected default host", host)
 			}
 			return client, nil
 		})
-		c := NewClient()
-		got, err := c.FetchChangedFileContents("", "", twoFileDiff, defaultTypes)
+		c := NewClient(execOption, restOption)
+		got, err := c.FetchFilesAtPRHead("", "", []string{"foo.go", "bar.go"})
 		if err == nil || !strings.Contains(err.Error(), "failed to fetch 1") {
 			t.Fatalf("expected failed-to-fetch error, got %v", err)
 		}
@@ -752,7 +647,7 @@ index 0000000..1111111 100644
 	})
 
 	t.Run("multiple failures include each path and cause in diff order", func(t *testing.T) {
-		withGhExec(t, func(args ...string) (bytes.Buffer, bytes.Buffer, error) {
+		execOption := WithExec(func(args ...string) (bytes.Buffer, bytes.Buffer, error) {
 			return *bytes.NewBufferString(metaJSON), bytes.Buffer{}, nil
 		})
 		client := &fakeRESTClient{handler: func(method, path string) (*http.Response, error) {
@@ -761,11 +656,11 @@ index 0000000..1111111 100644
 			}
 			return nil, restHTTPError(http.StatusNotFound, "Not Found")
 		}}
-		withRESTClientFactory(t, func(string) (restClient, error) {
+		restOption := WithRESTClientFactory(func(string) (RESTClient, error) {
 			return client, nil
 		})
 
-		got, err := NewClient().FetchChangedFileContents("", "", twoFileDiff, defaultTypes)
+		got, err := NewClient(execOption, restOption).FetchFilesAtPRHead("", "", []string{"foo.go", "bar.go"})
 		if err == nil {
 			t.Fatal("expected failed-to-fetch error, got nil")
 		}
@@ -784,21 +679,22 @@ index 0000000..1111111 100644
 	})
 }
 
-func TestFetchChangedFileContentsOlderGH(t *testing.T) {
-	withGhExec(t, func(args ...string) (bytes.Buffer, bytes.Buffer, error) {
+func TestFetchFilesAtPRHeadOlderGH(t *testing.T) {
+	t.Parallel()
+	execOption := WithExec(func(args ...string) (bytes.Buffer, bytes.Buffer, error) {
 		return *bytes.NewBufferString(`{"headRefOid":"abc123","headRepository":{"id":"R_123","name":"repo"},"headRepositoryOwner":{"login":"fork"}}`), bytes.Buffer{}, nil
 	})
 	client := &fakeRESTClient{handler: func(method, path string) (*http.Response, error) {
 		response, _ := newRESTResponse([]byte("file contents"))
 		return response, nil
 	}}
-	withRESTClientFactory(t, func(host string) (restClient, error) {
+	restOption := WithRESTClientFactory(func(host string) (RESTClient, error) {
 		return client, nil
 	})
 
-	got, err := NewClient().FetchChangedFileContents("owner/repo", "42", sampleDiff, defaultTypes)
+	got, err := NewClient(execOption, restOption).FetchFilesAtPRHead("owner/repo", "42", []string{"foo.go"})
 	if err != nil {
-		t.Fatalf("FetchChangedFileContents() unexpected error: %v", err)
+		t.Fatalf("FetchFilesAtPRHead() unexpected error: %v", err)
 	}
 	if string(got["foo.go"]) != "file contents" {
 		t.Fatalf("foo.go content = %q, want file contents", got["foo.go"])
@@ -806,432 +702,5 @@ func TestFetchChangedFileContentsOlderGH(t *testing.T) {
 	wantRequests := []fakeRESTRequest{{method: http.MethodGet, path: "repos/fork/repo/contents/foo.go?ref=abc123"}}
 	if requests := client.requestsSnapshot(); !reflect.DeepEqual(requests, wantRequests) {
 		t.Fatalf("REST requests = %v, expected %v", requests, wantRequests)
-	}
-}
-
-func TestFetchChangedFileContentsFiltersPaths(t *testing.T) {
-	metaJSON := `{"headRefOid":"abc123","headRepository":{"nameWithOwner":"o/r"}}`
-	tests := []struct {
-		name          string
-		diff          string
-		todoTypes     []string
-		wantFile      string
-		wantGHCalls   int
-		wantRESTCalls int
-	}{
-		{
-			name: "no configured marker skips metadata lookup",
-			diff: `diff --git a/main.go b/main.go
---- a/main.go
-+++ b/main.go
-@@ -1 +1 @@
--old
-+new`,
-			todoTypes: defaultTypes,
-		},
-		{
-			name: "unsupported marker skips content lookup",
-			diff: `diff --git a/config.xyz b/config.xyz
---- a/config.xyz
-+++ b/config.xyz
-@@ -1 +1,2 @@
- setting: value
-+# TODO: update setting`,
-			todoTypes: defaultTypes,
-		},
-		{
-			name: "supported marker fetches content",
-			diff: `diff --git a/main.go b/main.go
---- a/main.go
-+++ b/main.go
-@@ -1 +1,2 @@
- package main
-+// TODO: implement`,
-			todoTypes:     defaultTypes,
-			wantFile:      "main.go",
-			wantGHCalls:   1,
-			wantRESTCalls: 1,
-		},
-		{
-			name: "custom marker fetches content",
-			diff: `diff --git a/security.go b/security.go
---- a/security.go
-+++ b/security.go
-@@ -1 +1,2 @@
- package security
-+// SECURITY: review`,
-			todoTypes:     []string{"SECURITY"},
-			wantFile:      "security.go",
-			wantGHCalls:   1,
-			wantRESTCalls: 1,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			var calls [][]string
-			withGhExec(t, func(args ...string) (bytes.Buffer, bytes.Buffer, error) {
-				calls = append(calls, append([]string(nil), args...))
-				if args[0] == "pr" {
-					return *bytes.NewBufferString(metaJSON), bytes.Buffer{}, nil
-				}
-				t.Fatalf("unexpected ghExec call: %v", args)
-				return bytes.Buffer{}, bytes.Buffer{}, nil
-			})
-			client := &fakeRESTClient{handler: func(_, _ string) (*http.Response, error) {
-				response, _ := newRESTResponse([]byte("file contents"))
-				return response, nil
-			}}
-			withRESTClientFactory(t, func(string) (restClient, error) {
-				return client, nil
-			})
-
-			got, err := NewClient().FetchChangedFileContents("o/r", "1", tt.diff, tt.todoTypes)
-			if err != nil {
-				t.Fatalf("FetchChangedFileContents() unexpected error: %v", err)
-			}
-			if len(calls) != tt.wantGHCalls {
-				t.Fatalf("ghExec call count = %d, expected %d: %v", len(calls), tt.wantGHCalls, calls)
-			}
-			if got := len(client.requestsSnapshot()); got != tt.wantRESTCalls {
-				t.Fatalf("REST call count = %d, expected %d", got, tt.wantRESTCalls)
-			}
-			if got == nil {
-				t.Fatal("FetchChangedFileContents() returned nil map")
-			}
-			if tt.wantFile == "" {
-				if len(got) != 0 {
-					t.Fatalf("files = %v, expected empty map", got)
-				}
-				return
-			}
-			if string(got[tt.wantFile]) != "file contents" {
-				t.Fatalf("files[%q] = %q, expected file contents", tt.wantFile, got[tt.wantFile])
-			}
-		})
-	}
-}
-
-func TestCollectTODOsFetchesContentForAddedPlusPlusPlusLine(t *testing.T) {
-	metaJSON := `{"headRefOid":"abc123","headRepository":{"nameWithOwner":"o/r"}}`
-	diff := `diff --git a/main.cpp b/main.cpp
---- a/main.cpp
-+++ b/main.cpp
-@@ -0,0 +1 @@
-+++ b/foo; // TODO: candidate`
-	withGhExec(t, func(args ...string) (bytes.Buffer, bytes.Buffer, error) {
-		if args[0] == "pr" && args[1] == "diff" {
-			return *bytes.NewBufferString(diff), bytes.Buffer{}, nil
-		}
-		if args[0] == "pr" && args[1] == "view" {
-			return *bytes.NewBufferString(metaJSON), bytes.Buffer{}, nil
-		}
-		t.Fatalf("unexpected ghExec call: %v", args)
-		return bytes.Buffer{}, bytes.Buffer{}, nil
-	})
-	client := &fakeRESTClient{handler: func(_, _ string) (*http.Response, error) {
-		response, _ := newRESTResponse([]byte("++ b/foo; // TODO: candidate\n"))
-		return response, nil
-	}}
-	withRESTClientFactory(t, func(string) (restClient, error) {
-		return client, nil
-	})
-
-	got, err := CollectTODOs(NewClient(), "o/r", "1", defaultTypes)
-	if err != nil {
-		t.Fatalf("CollectTODOs() unexpected error: %v", err)
-	}
-	want := []types.TODO{{
-		Filename: "main.cpp",
-		Line:     1,
-		Comment:  "// TODO: candidate",
-		Type:     "TODO",
-	}}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("CollectTODOs() = %#v, expected %#v", got, want)
-	}
-	if got := len(client.requestsSnapshot()); got != 1 {
-		t.Fatalf("REST call count = %d, expected 1", got)
-	}
-}
-
-func TestCollectTODOsSkipsUnsupportedContentAndUsesDiffFallback(t *testing.T) {
-	diff := `diff --git a/config.xyz b/config.xyz
---- a/config.xyz
-+++ b/config.xyz
-@@ -1 +1,2 @@
- setting: value
-+# TODO: update setting`
-	var calls [][]string
-	withGhExec(t, func(args ...string) (bytes.Buffer, bytes.Buffer, error) {
-		calls = append(calls, append([]string(nil), args...))
-		if len(args) >= 2 && args[0] == "pr" && args[1] == "diff" {
-			return *bytes.NewBufferString(diff), bytes.Buffer{}, nil
-		}
-		t.Fatalf("unexpected ghExec call: %v", args)
-		return bytes.Buffer{}, bytes.Buffer{}, nil
-	})
-
-	got, err := CollectTODOs(NewClient(), "o/r", "1", defaultTypes)
-	if err != nil {
-		t.Fatalf("CollectTODOs() unexpected error: %v", err)
-	}
-	want := []types.TODO{{
-		Filename: "config.xyz",
-		Line:     2,
-		Comment:  "# TODO: update setting",
-		Type:     "TODO",
-	}}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("CollectTODOs() = %#v, expected %#v", got, want)
-	}
-	if len(calls) != 1 {
-		t.Fatalf("ghExec call count = %d, expected 1: %v", len(calls), calls)
-	}
-}
-
-func TestCollectTODOsUsesTreeSitterForSupportedContent(t *testing.T) {
-	metaJSON := `{"headRefOid":"abc123","headRepository":{"nameWithOwner":"o/r"}}`
-	withGhExec(t, func(args ...string) (bytes.Buffer, bytes.Buffer, error) {
-		if args[0] == "pr" && args[1] == "diff" {
-			return *bytes.NewBufferString(sampleDiff), bytes.Buffer{}, nil
-		}
-		if args[0] == "pr" && args[1] == "view" {
-			return *bytes.NewBufferString(metaJSON), bytes.Buffer{}, nil
-		}
-		t.Fatalf("unexpected ghExec call: %v", args)
-		return bytes.Buffer{}, bytes.Buffer{}, nil
-	})
-	client := &fakeRESTClient{handler: func(_, _ string) (*http.Response, error) {
-		response, _ := newRESTResponse([]byte("package foo\n// TODO: add bar\n"))
-		return response, nil
-	}}
-	withRESTClientFactory(t, func(string) (restClient, error) {
-		return client, nil
-	})
-
-	got, err := CollectTODOs(NewClient(), "o/r", "1", defaultTypes)
-	if err != nil {
-		t.Fatalf("CollectTODOs() unexpected error: %v", err)
-	}
-	want := []types.TODO{{
-		Filename: "foo.go",
-		Line:     2,
-		Comment:  "// TODO: add bar",
-		Type:     "TODO",
-	}}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("CollectTODOs() = %#v, expected %#v", got, want)
-	}
-	if got := len(client.requestsSnapshot()); got != 1 {
-		t.Fatalf("REST call count = %d, expected 1", got)
-	}
-}
-
-type stubFetcher struct {
-	diff          string
-	diffErr       error
-	files         map[string][]byte
-	filesErr      error
-	gotRepoFD     string
-	gotPRFD       string
-	gotRepoFC     string
-	gotPRFC       string
-	gotDiffFC     string
-	fetchFCCalled bool
-}
-
-func (s *stubFetcher) FetchDiff(repo, pr string) (string, error) {
-	s.gotRepoFD, s.gotPRFD = repo, pr
-	return s.diff, s.diffErr
-}
-
-func (s *stubFetcher) FetchChangedFileContents(repo, pr, diff string, todoTypes []string) (map[string][]byte, error) {
-	s.fetchFCCalled = true
-	s.gotRepoFC, s.gotPRFC, s.gotDiffFC = repo, pr, diff
-	return s.files, s.filesErr
-}
-
-func TestCollectTODOs(t *testing.T) {
-	t.Run("FetchDiff error returned", func(t *testing.T) {
-		s := &stubFetcher{diffErr: errors.New("diff failed")}
-		var (
-			todos []types.TODO
-			err   error
-		)
-		stderrOut := captureStderr(t, func() {
-			todos, err = CollectTODOs(s, "o/r", "1", defaultTypes)
-		})
-		if err == nil || err.Error() != "diff failed" {
-			t.Fatalf("expected diff failed error, got %v", err)
-		}
-		if todos != nil {
-			t.Fatalf("expected nil todos, got %v", todos)
-		}
-		if stderrOut != "" {
-			t.Fatalf("stderr = %q, expected empty", stderrOut)
-		}
-		if s.fetchFCCalled {
-			t.Fatal("FetchChangedFileContents should not be called when FetchDiff fails")
-		}
-	})
-
-	expectedTODO := types.TODO{
-		Filename: "foo.go",
-		Line:     2,
-		Comment:  "// TODO: add bar",
-		Type:     "TODO",
-	}
-
-	t.Run("FetchChangedFileContents error logs warning and continues", func(t *testing.T) {
-		s := &stubFetcher{
-			diff:     sampleDiff,
-			files:    nil,
-			filesErr: errors.New("contents failed"),
-		}
-		var todos []types.TODO
-		var err error
-		stderrOut := captureStderr(t, func() {
-			todos, err = CollectTODOs(s, "o/r", "2", defaultTypes)
-		})
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if !strings.Contains(stderrOut, "Warning: could not fetch changed file contents") {
-			t.Fatalf("expected warning on stderr, got %q", stderrOut)
-		}
-		if !reflect.DeepEqual(todos, []types.TODO{expectedTODO}) {
-			t.Fatalf("todos = %#v, expected %#v", todos, []types.TODO{expectedTODO})
-		}
-	})
-
-	t.Run("success with files", func(t *testing.T) {
-		s := &stubFetcher{
-			diff:  sampleDiff,
-			files: map[string][]byte{"foo.go": []byte("package foo\n// TODO: add bar\n")},
-		}
-		var (
-			todos []types.TODO
-			err   error
-		)
-		stderrOut := captureStderr(t, func() {
-			todos, err = CollectTODOs(s, "o/r", "3", defaultTypes)
-		})
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if stderrOut != "" {
-			t.Fatalf("stderr = %q, expected empty", stderrOut)
-		}
-		if !reflect.DeepEqual(todos, []types.TODO{expectedTODO}) {
-			t.Fatalf("todos = %#v, expected %#v", todos, []types.TODO{expectedTODO})
-		}
-		if s.gotRepoFD != "o/r" || s.gotPRFD != "3" {
-			t.Fatalf("FetchDiff received repo=%q pr=%q", s.gotRepoFD, s.gotPRFD)
-		}
-		if s.gotRepoFC != "o/r" || s.gotPRFC != "3" {
-			t.Fatalf("FetchChangedFileContents received repo=%q pr=%q", s.gotRepoFC, s.gotPRFC)
-		}
-		if s.gotDiffFC != sampleDiff {
-			t.Fatalf("FetchChangedFileContents received diff %q", s.gotDiffFC)
-		}
-	})
-
-	t.Run("custom marker type flows through collection", func(t *testing.T) {
-		diff := "diff --git a/security.go b/security.go\n" +
-			"index 0000000..1111111 100644\n" +
-			"--- a/security.go\n" +
-			"+++ b/security.go\n" +
-			"@@ -1,1 +1,2 @@\n" +
-			" package security\n" +
-			"+// SECURITY: review token handling\n"
-		s := &stubFetcher{
-			diff:  diff,
-			files: map[string][]byte{"security.go": []byte("package security\n// SECURITY: review token handling\n")},
-		}
-		todos, err := CollectTODOs(s, "o/r", "4", []string{"TODO", "SECURITY"})
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		want := []types.TODO{{
-			Filename: "security.go",
-			Line:     2,
-			Comment:  "// SECURITY: review token handling",
-			Type:     "SECURITY",
-		}}
-		if !reflect.DeepEqual(todos, want) {
-			t.Fatalf("todos = %#v, expected %#v", todos, want)
-		}
-	})
-}
-
-func TestCollectTODOsQuotedDiffPaths(t *testing.T) {
-	metaJSON := `{"headRefOid":"abc123","headRepository":{"nameWithOwner":"o/r"}}`
-	diff := "diff --git a/normal.go b/normal.go\n" +
-		"--- a/normal.go\n" +
-		"+++ b/normal.go\n" +
-		"@@ -1,2 +1,3 @@\n" +
-		" package main\n" +
-		"+// TODO: normal file\n" +
-		" func main() {}\n" +
-		"diff --git \"a/docs/\\346\\227\\245\\346\\234\\254\\350\\252\\236.go\" \"b/docs/\\346\\227\\245\\346\\234\\254\\350\\252\\236.go\"\n" +
-		"new file mode 100644\n" +
-		"--- /dev/null\n" +
-		"+++ \"b/docs/\\346\\227\\245\\346\\234\\254\\350\\252\\236.go\"\n" +
-		"@@ -0,0 +1,2 @@\n" +
-		"+package docs\n" +
-		"+// FIXME: quoted go file\n" +
-		"diff --git \"a/docs/\\346\\227\\245\\346\\234\\254\\350\\252\\236.xyz\" \"b/docs/\\346\\227\\245\\346\\234\\254\\350\\252\\236.xyz\"\n" +
-		"new file mode 100644\n" +
-		"--- /dev/null\n" +
-		"+++ \"b/docs/\\346\\227\\245\\346\\234\\254\\350\\252\\236.xyz\"\n" +
-		"@@ -0,0 +1 @@\n" +
-		"+# TODO: quoted text file\n"
-
-	withGhExec(t, func(args ...string) (bytes.Buffer, bytes.Buffer, error) {
-		if args[0] == "pr" && args[1] == "diff" {
-			return *bytes.NewBufferString(diff), bytes.Buffer{}, nil
-		}
-		if args[0] == "pr" && args[1] == "view" {
-			return *bytes.NewBufferString(metaJSON), bytes.Buffer{}, nil
-		}
-		t.Fatalf("unexpected ghExec call: %v", args)
-		return bytes.Buffer{}, bytes.Buffer{}, nil
-	})
-
-	fileResponses := map[string][]byte{
-		"repos/o/r/contents/normal.go?ref=abc123":                           []byte("package main\n// TODO: normal file\nfunc main() {}\n"),
-		"repos/o/r/contents/docs/%E6%97%A5%E6%9C%AC%E8%AA%9E.go?ref=abc123": []byte("package docs\n// FIXME: quoted go file\n"),
-	}
-	client := &fakeRESTClient{handler: func(method, path string) (*http.Response, error) {
-		if method != http.MethodGet {
-			t.Errorf("REST method = %q, expected %q", method, http.MethodGet)
-		}
-		data, ok := fileResponses[path]
-		if !ok {
-			t.Errorf("unexpected REST path = %q", path)
-			return nil, restHTTPError(http.StatusNotFound, "Not Found")
-		}
-		response, _ := newRESTResponse(data)
-		return response, nil
-	}}
-	withRESTClientFactory(t, func(string) (restClient, error) {
-		return client, nil
-	})
-
-	got, err := CollectTODOs(NewClient(), "o/r", "1", defaultTypes)
-	if err != nil {
-		t.Fatalf("CollectTODOs() unexpected error: %v", err)
-	}
-	want := []types.TODO{
-		{Filename: "normal.go", Line: 2, Comment: "// TODO: normal file", Type: "TODO"},
-		{Filename: "docs/日本語.go", Line: 2, Comment: "// FIXME: quoted go file", Type: "FIXME"},
-		{Filename: "docs/日本語.xyz", Line: 1, Comment: "# TODO: quoted text file", Type: "TODO"},
-	}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("CollectTODOs() = %#v, expected %#v", got, want)
-	}
-	if reqs := client.requestsSnapshot(); len(reqs) != 2 {
-		t.Fatalf("REST request count = %d, expected 2: %v", len(reqs), reqs)
 	}
 }

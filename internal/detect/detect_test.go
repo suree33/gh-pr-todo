@@ -905,6 +905,30 @@ func TestExtractTODOsHandlesAddedHeaderPrefix(t *testing.T) {
 	}
 }
 
+func TestMatchPrefilterLine(t *testing.T) {
+	t.Parallel()
+	re := compileMarkerRegex([]string{"TODO"})
+	tests := []struct {
+		name   string
+		line   string
+		syntax commentSyntax
+		want   bool
+	}{
+		{name: "explicit comment opener", line: "// TODO: task", syntax: cLineBlockCommentSyntax, want: true},
+		{name: "bare continuation in block comment language", line: "TODO: task", syntax: luaCommentSyntax, want: true},
+		{name: "bare line in line comment language", line: "TODO: task", syntax: hashCommentSyntax, want: false},
+		{name: "non-marker line", line: "done already", syntax: cLineBlockCommentSyntax, want: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := matchPrefilterLine(tt.line, tt.syntax, re); got != tt.want {
+				t.Errorf("matchPrefilterLine() = %v, expected %v", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestExtractPathsRequiringContents(t *testing.T) {
 	t.Parallel()
 	tests := []struct {

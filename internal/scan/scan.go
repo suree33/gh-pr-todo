@@ -9,14 +9,14 @@ import (
 	"github.com/Suree33/gh-pr-todo/pkg/types"
 )
 
-// Source fetches the pull request inputs needed for a scan.
+// Source fetches the pinned pull request inputs needed for one scan snapshot.
 type Source interface {
 	// FetchDiff returns the PR diff. The second return value is non-empty when
 	// the source produced a warning while fetching the diff successfully.
-	FetchDiff(repo, pr string) (diffOutput, warning string, err error)
-	// FetchFilesAtPRHead fetches the current contents of paths at the PR head.
+	FetchDiff() (diffOutput, warning string, err error)
+	// FetchFilesAtPRHead fetches the contents of paths at the pinned PR head.
 	// It may return partial contents together with an error.
-	FetchFilesAtPRHead(repo, pr string, paths []string) (map[string][]byte, error)
+	FetchFilesAtPRHead(paths []string) (map[string][]byte, error)
 }
 
 // Result is the outcome of one scan.
@@ -44,12 +44,12 @@ func (f ReportFunc) Report(result Result) {
 	f(result)
 }
 
-// Collect fetches a PR diff, fetches file contents needed for syntax-aware
-// detection, extracts TODOs, filters excluded paths, and reports the result.
-// Source warnings are returned to the caller instead of being written directly
-// to stderr.
-func Collect(source Source, repo, pr string, policy Policy, reporter Reporter) (Result, error) {
-	diffOutput, diffWarning, err := source.FetchDiff(repo, pr)
+// Collect fetches a snapshot's PR diff, fetches file contents needed for
+// syntax-aware detection, extracts TODOs, filters excluded paths, and reports
+// the result. Source warnings are returned to the caller instead of being
+// written directly to stderr.
+func Collect(source Source, policy Policy, reporter Reporter) (Result, error) {
+	diffOutput, diffWarning, err := source.FetchDiff()
 	if err != nil {
 		return Result{}, err
 	}
@@ -57,7 +57,7 @@ func Collect(source Source, repo, pr string, policy Policy, reporter Reporter) (
 	todoTypes := policy.Types()
 	parsed := diff.Parse(diffOutput)
 	paths := detect.PathsRequiringContents(parsed, todoTypes)
-	files, fetchErr := source.FetchFilesAtPRHead(repo, pr, paths)
+	files, fetchErr := source.FetchFilesAtPRHead(paths)
 
 	var warnings []string
 	if diffWarning != "" {

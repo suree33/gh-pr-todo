@@ -104,7 +104,8 @@ func execute(args []string, in io.Reader, out, errOut io.Writer) int {
 	}
 
 	fetcher := ghclient.NewClient()
-	policy, err := policyresolve.Resolve(fetcher, policyresolve.Options{
+	snapshot := fetcher.NewSnapshot(target.Repo, target.PR)
+	policy, err := policyresolve.Resolve(snapshot, policyresolve.Options{
 		Target:         target,
 		CWD:            cwd,
 		UserConfigDir:  userConfigDir,
@@ -125,13 +126,13 @@ func execute(args []string, in io.Reader, out, errOut io.Writer) int {
 	var result runResult
 	switch selectOutputMode(opts) {
 	case outputModeJSON:
-		result, err = runJSON(fetcher, opts.repo, opts.pr, policy, out, errOut)
+		result, err = runJSON(snapshot, policy, out, errOut)
 	case outputModeNameOnly:
-		result, err = runNameOnly(fetcher, opts.repo, opts.pr, gha, policy, out, errOut)
+		result, err = runNameOnly(snapshot, gha, policy, out, errOut)
 	case outputModeCount:
-		result, err = runCount(fetcher, opts.repo, opts.pr, policy, out, errOut)
+		result, err = runCount(snapshot, policy, out, errOut)
 	default:
-		result, err = runMain(fetcher, opts.repo, opts.pr, opts.groupBy, gha, policy, out, errOut)
+		result, err = runMain(snapshot, opts.groupBy, gha, policy, out, errOut)
 	}
 	if err != nil {
 		fmt.Fprintln(errOut, err)
@@ -472,7 +473,7 @@ func reportWarnings(w io.Writer, warnings []string) {
 	}
 }
 
-func runMain(source scan.Source, repo, pr string, grouping groupBy, gha bool, policy todotype.Policy, out, errOut io.Writer) (runResult, error) {
+func runMain(source scan.Source, grouping groupBy, gha bool, policy todotype.Policy, out, errOut io.Writer) (runResult, error) {
 	fetchingMsg := " Fetching PR diff..."
 	var sp *spinner.Spinner
 	if !gha {
@@ -505,7 +506,7 @@ func runMain(source scan.Source, repo, pr string, grouping groupBy, gha bool, po
 		}
 	})
 
-	result, err := scan.Collect(source, repo, pr, policy, reporter)
+	result, err := scan.Collect(source, policy, reporter)
 	stopSpinner()
 
 	if err != nil {
@@ -515,9 +516,9 @@ func runMain(source scan.Source, repo, pr string, grouping groupBy, gha bool, po
 	return newRunResult(result.TODOs, policy), nil
 }
 
-func runJSON(source scan.Source, repo, pr string, policy todotype.Policy, out, errOut io.Writer) (runResult, error) {
+func runJSON(source scan.Source, policy todotype.Policy, out, errOut io.Writer) (runResult, error) {
 	var writeErr error
-	result, err := scan.Collect(source, repo, pr, policy, scan.ReportFunc(func(scanResult scan.Result) {
+	result, err := scan.Collect(source, policy, scan.ReportFunc(func(scanResult scan.Result) {
 		reportWarnings(errOut, scanResult.Warnings)
 		if err := output.WriteJSON(out, scanResult.TODOs, policy); err != nil {
 			writeErr = err
@@ -532,8 +533,8 @@ func runJSON(source scan.Source, repo, pr string, policy todotype.Policy, out, e
 	return newRunResult(result.TODOs, policy), nil
 }
 
-func runCount(source scan.Source, repo, pr string, policy todotype.Policy, out, errOut io.Writer) (runResult, error) {
-	result, err := scan.Collect(source, repo, pr, policy, scan.ReportFunc(func(scanResult scan.Result) {
+func runCount(source scan.Source, policy todotype.Policy, out, errOut io.Writer) (runResult, error) {
+	result, err := scan.Collect(source, policy, scan.ReportFunc(func(scanResult scan.Result) {
 		reportWarnings(errOut, scanResult.Warnings)
 		output.PrintCount(out, scanResult.TODOs)
 	}))
@@ -543,8 +544,8 @@ func runCount(source scan.Source, repo, pr string, policy todotype.Policy, out, 
 	return newRunResult(result.TODOs, policy), nil
 }
 
-func runNameOnly(source scan.Source, repo, pr string, gha bool, policy todotype.Policy, out, errOut io.Writer) (runResult, error) {
-	result, err := scan.Collect(source, repo, pr, policy, scan.ReportFunc(func(scanResult scan.Result) {
+func runNameOnly(source scan.Source, gha bool, policy todotype.Policy, out, errOut io.Writer) (runResult, error) {
+	result, err := scan.Collect(source, policy, scan.ReportFunc(func(scanResult scan.Result) {
 		reportWarnings(errOut, scanResult.Warnings)
 		output.PrintFileNames(out, scanResult.TODOs, gha)
 	}))

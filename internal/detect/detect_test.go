@@ -665,6 +665,50 @@ func TestExtractTODOsFallbackDetectsBlockContinuationLines(t *testing.T) {
 			},
 		},
 		{
+			name: "Lua line and long block comments",
+			path: "script.lua",
+			content: "-- TODO: line task\n" +
+				"--[[ FIXME: block task ]]\n",
+			todoTypes: defaultTypesForPathTest,
+			expected: []types.TODO{
+				{Filename: "script.lua", Line: 1, Comment: "-- TODO: line task", Type: "TODO"},
+				{Filename: "script.lua", Line: 2, Comment: "--[[ FIXME: block task ]]", Type: "FIXME"},
+			},
+		},
+		{
+			name: "SQL line and inline block comments",
+			path: "query.sql",
+			content: "-- TODO: line task\n" +
+				"/* FIXME: block task */\n",
+			todoTypes: defaultTypesForPathTest,
+			expected: []types.TODO{
+				{Filename: "query.sql", Line: 1, Comment: "-- TODO: line task", Type: "TODO"},
+				{Filename: "query.sql", Line: 2, Comment: "/* FIXME: block task */", Type: "FIXME"},
+			},
+		},
+		{
+			name: "Haskell line and inline block comments",
+			path: "Main.hs",
+			content: "-- TODO: line task\n" +
+				"{- FIXME: block task -}\n",
+			todoTypes: defaultTypesForPathTest,
+			expected: []types.TODO{
+				{Filename: "Main.hs", Line: 1, Comment: "-- TODO: line task", Type: "TODO"},
+				{Filename: "Main.hs", Line: 2, Comment: "{- FIXME: block task -}", Type: "FIXME"},
+			},
+		},
+		{
+			name: "MATLAB line and inline block comments",
+			path: "analysis.m",
+			content: "% TODO: line task\n" +
+				"%{ FIXME: block task %}\n",
+			todoTypes: defaultTypesForPathTest,
+			expected: []types.TODO{
+				{Filename: "analysis.m", Line: 1, Comment: "% TODO: line task", Type: "TODO"},
+				{Filename: "analysis.m", Line: 2, Comment: "%{ FIXME: block task %}", Type: "FIXME"},
+			},
+		},
+		{
 			name: "Lua bare continuation is not safe in regex fallback",
 			path: "script.lua",
 			content: "--[[\n" +

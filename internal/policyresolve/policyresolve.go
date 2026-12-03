@@ -26,6 +26,7 @@ type Options struct {
 	CLISeverities  map[string]todotype.Severity
 	CLIIgnored     []string
 	CLIIgnorePaths []string
+	UseHeadConfig  bool
 }
 
 // ResolveTarget determines whether config should be loaded locally or from a
@@ -102,7 +103,7 @@ func loadConfig(fetcher config.RemoteConfigFetcher, opts Options) (config.Config
 			return config.Config{}, fmt.Errorf("remote config fetcher is required")
 		}
 
-		remoteCfg, err := config.LoadRemote(fetcher)
+		remoteCfg, err := config.LoadRemote(fetcher, config.RemoteOptions{UseHeadConfig: opts.UseHeadConfig})
 		if err != nil {
 			return config.Config{}, err
 		}

@@ -25,10 +25,18 @@ type RemoteConfigRefs struct {
 	HeadRepo         string // e.g. "forkuser/repo" (empty if no PR)
 }
 
+// RemoteOptions controls which remote revisions are trusted as config sources.
+type RemoteOptions struct {
+	// UseHeadConfig lets the PR head revision's config take precedence over
+	// the base revision's. Off by default so a PR cannot loosen its own checks.
+	UseHeadConfig bool
+}
+
 // LoadRemote loads config files from remote repository references.
-// Precedence: PR head > PR base > default branch. Within each scope,
-// .github/gh-pr-todo.yml replaces .gh-pr-todo.yml entirely.
-func LoadRemote(fetcher RemoteConfigFetcher) (Config, error) {
+// Precedence: PR base > default branch, with PR head first only when
+// opts.UseHeadConfig is set. Within each scope, .github/gh-pr-todo.yml
+// replaces .gh-pr-todo.yml entirely.
+func LoadRemote(fetcher RemoteConfigFetcher, opts RemoteOptions) (Config, error) {
 	refs, err := fetcher.FetchRemoteConfigRefs()
 	if err != nil {
 		return Config{}, fmt.Errorf("fetching remote refs: %w", err)
@@ -39,15 +47,19 @@ func LoadRemote(fetcher RemoteConfigFetcher) (Config, error) {
 		defaultRef = refs.BaseRefOid
 	}
 
-	candidates := []struct {
+	type candidate struct {
 		repo  string
 		ref   string
 		scope string
-	}{
-		{repo: refs.HeadRepo, ref: refs.HeadRefOid, scope: "head"},
-		{repo: refs.BaseRepo, ref: refs.BaseRefOid, scope: "base"},
-		{repo: refs.DefaultRepo, ref: defaultRef, scope: "default"},
 	}
+	candidates := make([]candidate, 0, 3)
+	if opts.UseHeadConfig {
+		candidates = append(candidates, candidate{repo: refs.HeadRepo, ref: refs.HeadRefOid, scope: "head"})
+	}
+	candidates = append(candidates,
+		candidate{repo: refs.BaseRepo, ref: refs.BaseRefOid, scope: "base"},
+		candidate{repo: refs.DefaultRepo, ref: defaultRef, scope: "default"},
+	)
 
 	type repoRef struct{ repo, ref string }
 	seen := make(map[repoRef]struct{}, len(candidates))

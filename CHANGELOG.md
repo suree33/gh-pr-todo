@@ -1,5 +1,21 @@
 # Changelog
 
+## [2.0.0](https://github.com/suree33/gh-pr-todo/compare/v1.3.0...v2.0.0) (2026-12-03)
+
+
+### ⚠ BREAKING CHANGES
+
+* **config:** remote config no longer reads the PR head revision's .gh-pr-todo.yml or .github/gh-pr-todo.yml unless --use-head-config is passed. Precedence is now base > default branch > global, and head > base > default branch > global with the flag.
+
+### Features
+
+* **config:** prefer base config over PR head by default ([#221](https://github.com/suree33/gh-pr-todo/issues/221)) ([e430e78](https://github.com/suree33/gh-pr-todo/commit/e430e78cc5793ce612afc63425242e9ebc66ebf6))
+
+
+### Miscellaneous Chores
+
+* warm gh-pr-todo action cache on release ([#222](https://github.com/suree33/gh-pr-todo/issues/222)) ([d97ac68](https://github.com/suree33/gh-pr-todo/commit/d97ac68fcf7a78cd5d883fd7b924d1717a2e519e))
+
 ## [1.3.0](https://github.com/suree33/gh-pr-todo/compare/v1.2.0...v1.3.0) (2026-12-02)
 
 

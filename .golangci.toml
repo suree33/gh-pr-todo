@@ -7,4 +7,4 @@ default = "standard"
 exclude-functions = ["fmt.Fprint", "fmt.Fprintf", "fmt.Fprintln"]
 
 [formatters]
-enable = ["gofmt"]
+enable = ["gofmt", "goimports"]

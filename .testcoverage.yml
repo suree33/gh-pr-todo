@@ -1,0 +1,12 @@
+# Coverage gate checked by vladopajic/go-test-coverage in CI.
+# Run locally:
+#   go test -covermode=atomic -coverprofile=cover.out ./... && go run github.com/vladopajic/go-test-coverage/v2@v2.23.1 --config=./.testcoverage.yml
+# Mark a block that cannot be tested with `// coverage-ignore: <reason>` after its `{`.
+profile: cover.out
+
+threshold:
+  file: 100
+  package: 100
+  total: 100
+
+force-annotation-comment: true

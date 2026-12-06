@@ -2,9 +2,16 @@ version = "2"
 
 [linters]
 default = "standard"
+enable = ["forbidigo"]
 
 [linters.settings.errcheck]
 exclude-functions = ["fmt.Fprint", "fmt.Fprintf", "fmt.Fprintln"]
+
+[linters.settings.forbidigo]
+forbid = [
+  { pattern = '^panic$', msg = "return an error instead" },
+  { pattern = '^log\.(Fatal|Panic)(f|ln)?$', msg = "print to stderr and return early instead" },
+]
 
 [formatters]
 enable = ["gofmt", "goimports"]

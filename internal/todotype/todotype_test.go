@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/Suree33/gh-pr-todo/internal/pathfilter"
 	"github.com/Suree33/gh-pr-todo/pkg/types"
 )
 
@@ -456,4 +457,32 @@ func TestPolicyTypes(t *testing.T) {
 			t.Fatalf("Types() = %v, want %v (NOTE ignored even after WithSeverity)", got, want)
 		}
 	})
+}
+
+func TestPolicyFilterExcludedPaths(t *testing.T) {
+	todos := []types.TODO{
+		{Filename: "vendor/lib.go", Type: "TODO"},
+		{Filename: "src/main.go", Type: "TODO"},
+	}
+	matcher, err := pathfilter.NewMatcher([]string{"vendor/**"})
+	if err != nil {
+		t.Fatalf("NewMatcher() unexpected error: %v", err)
+	}
+
+	tests := []struct {
+		name   string
+		policy Policy
+		want   []types.TODO
+	}{
+		{name: "default policy keeps every path", policy: DefaultPolicy(), want: todos},
+		{name: "path matcher drops matching files", policy: DefaultPolicy().WithPathMatcher(matcher), want: todos[1:]},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := tt.policy.FilterExcludedPaths(todos); !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("FilterExcludedPaths() = %+v, want %+v", got, tt.want)
+			}
+		})
+	}
 }

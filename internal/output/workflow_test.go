@@ -161,8 +161,9 @@ func TestWorkflowCommandFor(t *testing.T) {
 		{"XXX", "warning"},
 		{"BUG", "warning"},
 		{"unknown", "notice"},
+		{"BLOCKER", "error"},
 	}
-	policy := todotype.DefaultPolicy()
+	policy := todotype.DefaultPolicy().WithSeverities(map[string]todotype.Severity{"BLOCKER": todotype.SeverityError})
 	for _, tt := range tests {
 		t.Run(tt.todoType, func(t *testing.T) {
 			if got := workflowCommandFor(tt.todoType, policy); got != tt.want {

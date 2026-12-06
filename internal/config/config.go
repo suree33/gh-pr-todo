@@ -278,8 +278,11 @@ func WriteDefault(path string, force bool) error {
 		}
 		return fmt.Errorf("creating %s: %w", path, err)
 	}
+	return writeAndClose(f, path, DefaultConfigYAML())
+}
 
-	if _, err := f.Write(DefaultConfigYAML()); err != nil {
+func writeAndClose(f io.WriteCloser, path string, data []byte) error {
+	if _, err := f.Write(data); err != nil {
 		_ = f.Close()
 		return fmt.Errorf("writing %s: %w", path, err)
 	}
@@ -292,9 +295,6 @@ func WriteDefault(path string, force bool) error {
 // LoadGlobal loads the user-level global config file if it exists.
 // Returns an empty/nil-map Config if the file does not exist.
 func LoadGlobal(userConfigDir string) (Config, error) {
-	if userConfigDir == "" {
-		return Config{}, nil
-	}
 	globalPath, err := GlobalPath(userConfigDir)
 	if err != nil {
 		return Config{}, nil

@@ -1,9 +1,11 @@
 package policyresolve
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/Suree33/gh-pr-todo/internal/config"
@@ -13,11 +15,12 @@ import (
 
 type fakeFetcher struct {
 	refs         config.RemoteConfigRefs
+	refsErr      error
 	fileContents map[string]map[string][]byte
 }
 
 func (f *fakeFetcher) FetchRemoteConfigRefs() (config.RemoteConfigRefs, error) {
-	return f.refs, nil
+	return f.refs, f.refsErr
 }
 
 func (f *fakeFetcher) FetchFileAtRef(repo, path, ref string) ([]byte, bool, error) {
@@ -302,4 +305,24 @@ func TestResolve(t *testing.T) {
 			t.Fatal("Resolve() expected error for catch-all CLI ignore path, got nil")
 		}
 	})
+}
+
+func TestResolveRemoteErrors(t *testing.T) {
+	tests := []struct {
+		name    string
+		fetcher config.RemoteConfigFetcher
+		wantErr string
+	}{
+		{name: "missing fetcher", fetcher: nil, wantErr: "remote config fetcher is required"},
+		{name: "refs lookup fails", fetcher: &fakeFetcher{refsErr: errors.New("gh: not found")}, wantErr: "gh: not found"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := Resolve(tt.fetcher, Options{Target: ResolveTarget("owner/repo", "1")})
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("Resolve() error = %v, want containing %q", err, tt.wantErr)
+			}
+		})
+	}
 }

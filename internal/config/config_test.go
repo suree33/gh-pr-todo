@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -1011,4 +1012,193 @@ func TestLoadLocal(t *testing.T) {
 			t.Fatalf("LoadLocal() error = %q, want path and multiple-document cause", err.Error())
 		}
 	})
+}
+
+func TestParseRejectsMalformedInput(t *testing.T) {
+	tests := []struct {
+		name    string
+		data    string
+		wantErr string
+	}{
+		{name: "scalar ignore_paths", data: "ignore_paths: vendor/**\n", wantErr: "expected a sequence"},
+		{name: "mapping ignore_paths entry", data: "ignore_paths:\n  - {vendor: true}\n", wantErr: "test: invalid YAML"},
+		{name: "malformed second document", data: "ignore: []\n---\n[\n", wantErr: "test: invalid YAML"},
+		{name: "unknown key inside merged sequence", data: "<<: [{ignore: []}, {bogus: 1}]\n", wantErr: `unknown config key "bogus"`},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := Parse([]byte(tt.data), "test")
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("Parse(%q) error = %v, want containing %q", tt.data, err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestWriteDefaultFilesystemErrors(t *testing.T) {
+	tests := []struct {
+		name    string
+		path    func(t *testing.T) string
+		wantErr string
+	}{
+		{
+			name: "parent is a file",
+			path: func(t *testing.T) string {
+				parent := filepath.Join(t.TempDir(), "file")
+				if err := os.WriteFile(parent, nil, 0644); err != nil {
+					t.Fatalf("WriteFile() error: %v", err)
+				}
+				return filepath.Join(parent, "gh-pr-todo", "config.yml")
+			},
+			wantErr: "creating directory for ",
+		},
+		{
+			name: "target is a directory",
+			path: func(t *testing.T) string {
+				return t.TempDir()
+			},
+			wantErr: "creating ",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := tt.path(t)
+			err := WriteDefault(path, true)
+			if err == nil || !strings.HasPrefix(err.Error(), tt.wantErr+path+": ") {
+				t.Fatalf("WriteDefault(%q) error = %v, want prefix %q", path, err, tt.wantErr+path)
+			}
+		})
+	}
+}
+
+type failingWriteCloser struct {
+	writeErr error
+	closeErr error
+	closed   bool
+}
+
+func (w *failingWriteCloser) Write(p []byte) (int, error) {
+	if w.writeErr != nil {
+		return 0, w.writeErr
+	}
+	return len(p), nil
+}
+
+func (w *failingWriteCloser) Close() error {
+	w.closed = true
+	return w.closeErr
+}
+
+func TestWriteAndClose(t *testing.T) {
+	tests := []struct {
+		name    string
+		writer  *failingWriteCloser
+		wantErr string
+	}{
+		{name: "success", writer: &failingWriteCloser{}},
+		{name: "write failure still closes", writer: &failingWriteCloser{writeErr: errors.New("disk full")}, wantErr: "writing config.yml: disk full"},
+		{name: "close failure", writer: &failingWriteCloser{closeErr: errors.New("flush failed")}, wantErr: "closing config.yml: flush failed"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := writeAndClose(tt.writer, "config.yml", DefaultConfigYAML())
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("writeAndClose() unexpected error: %v", err)
+				}
+			} else if err == nil || err.Error() != tt.wantErr {
+				t.Fatalf("writeAndClose() error = %v, want %q", err, tt.wantErr)
+			}
+			if !tt.writer.closed {
+				t.Fatal("writeAndClose() did not close the writer")
+			}
+		})
+	}
+}
+
+func TestLoadReadErrors(t *testing.T) {
+	newRepo := func(t *testing.T) string {
+		t.Helper()
+		repoRoot := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(repoRoot, ".git"), 0755); err != nil {
+			t.Fatalf("MkdirAll() error: %v", err)
+		}
+		return repoRoot
+	}
+
+	tests := []struct {
+		name    string
+		load    func(t *testing.T) error
+		wantErr string
+	}{
+		{
+			name: "global config path is a directory",
+			load: func(t *testing.T) error {
+				userConfigDir := t.TempDir()
+				if err := os.MkdirAll(filepath.Join(userConfigDir, "gh-pr-todo", "config.yml"), 0755); err != nil {
+					t.Fatalf("MkdirAll() error: %v", err)
+				}
+				_, err := LoadGlobal(userConfigDir)
+				return err
+			},
+			wantErr: "reading ",
+		},
+		{
+			name: "narrow repo config path is a directory",
+			load: func(t *testing.T) error {
+				repoRoot := newRepo(t)
+				if err := os.MkdirAll(filepath.Join(repoRoot, ".github", "gh-pr-todo.yml"), 0755); err != nil {
+					t.Fatalf("MkdirAll() error: %v", err)
+				}
+				_, err := LoadLocal(repoRoot, "")
+				return err
+			},
+			wantErr: "reading ",
+		},
+		{
+			name: "invalid repo root config without narrow config",
+			load: func(t *testing.T) error {
+				repoRoot := newRepo(t)
+				if err := os.WriteFile(filepath.Join(repoRoot, ".gh-pr-todo.yml"), []byte("bogus: true\n"), 0644); err != nil {
+					t.Fatalf("WriteFile() error: %v", err)
+				}
+				_, err := LoadLocal(repoRoot, "")
+				return err
+			},
+			wantErr: `unknown config key "bogus"`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if err := tt.load(t); err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("load error = %v, want containing %q", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestLoadLocalRepoWithoutConfigFallsBackToGlobal(t *testing.T) {
+	repoRoot := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(repoRoot, ".git"), 0755); err != nil {
+		t.Fatalf("MkdirAll() error: %v", err)
+	}
+	userConfigDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(userConfigDir, "gh-pr-todo"), 0755); err != nil {
+		t.Fatalf("MkdirAll() error: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(userConfigDir, "gh-pr-todo", "config.yml"), []byte("ignore:\n  - NOTE\n"), 0644); err != nil {
+		t.Fatalf("WriteFile() error: %v", err)
+	}
+
+	cfg, err := LoadLocal(repoRoot, userConfigDir)
+	if err != nil {
+		t.Fatalf("LoadLocal() unexpected error: %v", err)
+	}
+	if want := map[string]bool{"NOTE": true}; !reflect.DeepEqual(cfg.Ignored, want) {
+		t.Fatalf("LoadLocal() Ignored = %v, want %v", cfg.Ignored, want)
+	}
 }

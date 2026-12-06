@@ -112,12 +112,7 @@ func commentSyntaxForLanguage(language string) commentSyntax {
 }
 
 func normalizeCommentLines(commentText string, syntax commentSyntax) []string {
-	lines := strings.Split(commentText, "\n")
-	if len(lines) == 0 {
-		return lines
-	}
-
-	normalized := append([]string(nil), lines...)
+	normalized := strings.Split(commentText, "\n")
 	first := strings.TrimLeftFunc(normalized[0], unicode.IsSpace)
 
 	if syntax.luaLongBrackets {

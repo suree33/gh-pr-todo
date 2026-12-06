@@ -11,6 +11,7 @@ import (
 
 	"github.com/Suree33/gh-pr-todo/internal/config"
 	"github.com/Suree33/gh-pr-todo/internal/todotype"
+	"github.com/spf13/pflag"
 )
 
 func TestCommandExecuteUsesTextFallback(t *testing.T) {
@@ -639,4 +640,239 @@ func TestCommandRun(t *testing.T) {
 			t.Fatalf("(Command{}).run() error = %q, expected 'Git repository'", err.Error())
 		}
 	})
+}
+
+func TestParseFlagsErrors(t *testing.T) {
+	t.Parallel()
+	flagSetWith := func(names ...string) *pflag.FlagSet {
+		fs := pflag.NewFlagSet("test", pflag.ContinueOnError)
+		fs.SetOutput(io.Discard)
+		for _, name := range names {
+			fs.Bool(name, false, "")
+		}
+		return fs
+	}
+
+	tests := []struct {
+		name    string
+		fs      *pflag.FlagSet
+		args    []string
+		wantErr string
+	}{
+		{name: "unknown flag", fs: NewFlagSet(), args: []string{"--bogus"}, wantErr: "unknown flag: --bogus"},
+		{name: "missing force flag", fs: flagSetWith(), wantErr: "force"},
+		{name: "missing repo flag", fs: flagSetWith("force"), wantErr: "repo"},
+		{name: "missing global flag", fs: flagSetWith("force", "repo"), wantErr: "global"},
+		{name: "missing help flag", fs: flagSetWith("force", "repo", "global"), wantErr: "help"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if _, err := ParseFlags(tt.fs, tt.args); err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("ParseFlags() error = %v, want containing %q", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestCommandExecuteErrors(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		args    []string
+		getwd   func() (string, error)
+		wantErr string
+	}{
+		{name: "invalid flag", args: []string{"--bogus"}, wantErr: "unknown flag: --bogus"},
+		{name: "conflicting targets", args: []string{"--repo", "--global"}, wantErr: "cannot use --repo and --global together"},
+		{
+			name:    "working directory unavailable",
+			getwd:   func() (string, error) { return "", errors.New("getwd boom") },
+			wantErr: "Error getting current directory: getwd boom",
+		},
+		{
+			name:    "repo target outside repository",
+			args:    []string{"--repo"},
+			getwd:   func() (string, error) { return t.TempDir(), nil },
+			wantErr: "repo config requires a Git repository",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			var out, errOut bytes.Buffer
+			cmd := Command{
+				In:            strings.NewReader(""),
+				Out:           &out,
+				ErrOut:        &errOut,
+				Getwd:         tt.getwd,
+				UserConfigDir: func() (string, error) { return "", errors.New("no config dir") },
+			}
+
+			if code := cmd.Execute(tt.args); code != 1 {
+				t.Fatalf("Execute(%q) exit code = %d, want 1", tt.args, code)
+			}
+			if out.Len() != 0 {
+				t.Fatalf("stdout = %q, want empty", out.String())
+			}
+			if !strings.Contains(errOut.String(), tt.wantErr) {
+				t.Fatalf("stderr = %q, want containing %q", errOut.String(), tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestCommandDefaultsToProcessEnvironment(t *testing.T) {
+	t.Parallel()
+	var buf bytes.Buffer
+	cmd := Command{}
+
+	gotWd, gotWdErr := cmd.getcwd()
+	wantWd, wantWdErr := os.Getwd()
+	if gotWd != wantWd || (gotWdErr == nil) != (wantWdErr == nil) {
+		t.Fatalf("getcwd() = (%q, %v), want (%q, %v)", gotWd, gotWdErr, wantWd, wantWdErr)
+	}
+	gotDir, gotDirErr := cmd.userConfigDir()
+	wantDir, wantDirErr := os.UserConfigDir()
+	if gotDir != wantDir || (gotDirErr == nil) != (wantDirErr == nil) {
+		t.Fatalf("userConfigDir() = (%q, %v), want (%q, %v)", gotDir, gotDirErr, wantDir, wantDirErr)
+	}
+
+	tests := []struct {
+		name string
+		got  io.Writer
+		want io.Writer
+	}{
+		{name: "out defaults to stdout", got: cmd.outWriter(), want: os.Stdout},
+		{name: "err defaults to stderr", got: cmd.errWriter(), want: os.Stderr},
+		{name: "usage defaults to stdout", got: cmd.usageWriter(), want: os.Stdout},
+		{name: "usage follows out", got: Command{Out: &buf}.usageWriter(), want: &buf},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.got != tt.want {
+				t.Fatalf("writer = %v, want %v", tt.got, tt.want)
+			}
+		})
+	}
+}
+
+func TestEnsureNoRepoNarrowConfig(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		setup   func(t *testing.T, repoRoot string)
+		wantErr string
+	}{
+		{name: "outside repository", wantErr: ""},
+		{name: "repository without narrow config", setup: func(t *testing.T, repoRoot string) { mkdirAll(t, repoRoot, ".git") }},
+		{
+			name: "narrow config exists",
+			setup: func(t *testing.T, repoRoot string) {
+				mkdirAll(t, repoRoot, ".git", ".github")
+				writeFile(t, filepath.Join(repoRoot, ".github", "gh-pr-todo.yml"))
+			},
+			wantErr: "takes precedence",
+		},
+		{
+			name: "narrow config cannot be checked",
+			setup: func(t *testing.T, repoRoot string) {
+				mkdirAll(t, repoRoot, ".git")
+				writeFile(t, filepath.Join(repoRoot, ".github"))
+			},
+			wantErr: "checking ",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			repoRoot := t.TempDir()
+			if tt.setup != nil {
+				tt.setup(t, repoRoot)
+			}
+			err := EnsureNoRepoNarrowConfig(repoRoot, filepath.Join(repoRoot, ".gh-pr-todo.yml"))
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("EnsureNoRepoNarrowConfig() unexpected error: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("EnsureNoRepoNarrowConfig() error = %v, want containing %q", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func mkdirAll(t *testing.T, root string, dirs ...string) {
+	t.Helper()
+	for _, dir := range dirs {
+		if err := os.MkdirAll(filepath.Join(root, dir), 0755); err != nil {
+			t.Fatalf("MkdirAll() error: %v", err)
+		}
+	}
+}
+
+func writeFile(t *testing.T, path string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte("severity: {}\n"), 0644); err != nil {
+		t.Fatalf("WriteFile() error: %v", err)
+	}
+}
+
+func TestChoosePathTextRejectsUnavailableGlobal(t *testing.T) {
+	t.Parallel()
+	var buf bytes.Buffer
+	_, err := ChoosePathText(strings.NewReader("2\n"), &buf, "repo/.gh-pr-todo.yml", nil, "", nil)
+	if err == nil || err.Error() != "user config directory not available" {
+		t.Fatalf("ChoosePathText() error = %v, want user config directory error", err)
+	}
+}
+
+type failingReader struct{}
+
+func (failingReader) Read([]byte) (int, error) { return 0, errors.New("read boom") }
+
+func TestChoosePathInteractive(t *testing.T) {
+	t.Parallel()
+	const repoPath = "repo/.gh-pr-todo.yml"
+	const globalPath = "config/gh-pr-todo/config.yml"
+	tests := []struct {
+		name      string
+		in        io.Reader
+		repoErr   error
+		globalErr error
+		want      string
+		wantErr   string
+	}{
+		{name: "enter selects first option", in: strings.NewReader("\r"), want: repoPath},
+		{name: "arrow down selects global", in: strings.NewReader("\x1b[B\r"), want: globalPath},
+		{name: "only global available", in: strings.NewReader("\r"), repoErr: errors.New("no repo"), want: globalPath},
+		{name: "ctrl-c aborts", in: strings.NewReader("\x03"), wantErr: "init aborted"},
+		{name: "input failure", in: failingReader{}, wantErr: "failed to read input: "},
+		{name: "no location available", in: strings.NewReader(""), repoErr: errors.New("no repo"), globalErr: errors.New("no dir"), wantErr: "no config file location available"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			var out bytes.Buffer
+			got, err := ChoosePathInteractive(tt.in, &out, repoPath, tt.repoErr, globalPath, tt.globalErr)
+			if tt.wantErr != "" {
+				if err == nil || !strings.HasPrefix(err.Error(), tt.wantErr) {
+					t.Fatalf("ChoosePathInteractive() error = %v, want prefix %q", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("ChoosePathInteractive() unexpected error: %v", err)
+			}
+			if got != tt.want {
+				t.Fatalf("ChoosePathInteractive() = %q, want %q", got, tt.want)
+			}
+		})
+	}
 }

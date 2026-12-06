@@ -8,6 +8,8 @@ import (
 
 	diffpkg "github.com/Suree33/gh-pr-todo/internal/diff"
 	"github.com/Suree33/gh-pr-todo/pkg/types"
+	"github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/grammars"
 )
 
 func TestExtractTODOsFromAddedLines(t *testing.T) {
@@ -505,6 +507,18 @@ index 1234567..abcdefg 100644
 				{Filename: "missing.go", Line: 3, Comment: "// TODO: missing file", Type: "TODO"},
 			},
 		},
+		{
+			name: "Missing file falls back to diff regex while fetched file uses contents",
+			diff: singleFileAddedDiff("present.go", "// TODO: present file\n") +
+				singleFileAddedDiff("missing.go", "// FIXME: missing file\n"),
+			files: map[string][]byte{
+				"present.go": []byte("// TODO: present file\n"),
+			},
+			expected: []types.TODO{
+				{Filename: "present.go", Line: 1, Comment: "// TODO: present file", Type: "TODO"},
+				{Filename: "missing.go", Line: 1, Comment: "// FIXME: missing file", Type: "FIXME"},
+			},
+		},
 	}
 
 	for _, tt := range tests {
@@ -514,6 +528,26 @@ index 1234567..abcdefg 100644
 				t.Errorf("ExtractTODOs() = %+v, expected %+v", result, tt.expected)
 			}
 		})
+	}
+}
+
+func TestExtractTODOsFallsBackWhenTreeSitterCannotParse(t *testing.T) {
+	t.Parallel()
+	// A grammar with no runtime tables is detected by extension but rejected by
+	// the parser, which is how an incompatible or broken grammar surfaces.
+	grammars.Register(grammars.LangEntry{
+		Name:       "gh-pr-todo-unparseable",
+		Extensions: []string{".ghprtodo-unparseable"},
+		Language:   func() *gotreesitter.Language { return &gotreesitter.Language{} },
+	})
+	const path = "notes.ghprtodo-unparseable"
+	content := "// TODO: parse me\n"
+
+	result := ExtractTODOs(diffpkg.Parse(singleFileAddedDiff(path, content)), map[string][]byte{path: []byte(content)}, defaultTypesForPathTest)
+
+	expected := []types.TODO{{Filename: path, Line: 1, Comment: "// TODO: parse me", Type: "TODO"}}
+	if !reflect.DeepEqual(result, expected) {
+		t.Errorf("ExtractTODOs() = %+v, expected %+v", result, expected)
 	}
 }
 

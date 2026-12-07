@@ -75,6 +75,8 @@ func registerFlags(fs *pflag.FlagSet, repo *string, nameOnly, isCount, isJSON *b
 type snapshot interface {
 	scan.Source
 	config.RemoteConfigFetcher
+	// PrefetchDiff starts the diff fetch so it overlaps remote config loading.
+	PrefetchDiff()
 }
 
 // deps holds the process-level dependencies of a run so tests can replace them.
@@ -134,6 +136,9 @@ func executeWith(d deps, args []string, in io.Reader, out, errOut io.Writer) int
 	}
 
 	snap := d.newSnapshot(target.Repo, target.PR)
+	if target.UseRemote {
+		snap.PrefetchDiff()
+	}
 	policy, err := policyresolve.Resolve(snap, policyresolve.Options{
 		Target:         target,
 		CWD:            cwd,

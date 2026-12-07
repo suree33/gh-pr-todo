@@ -1940,7 +1940,12 @@ func TestParseCLIArgs(t *testing.T) {
 
 type stubSnapshot struct {
 	*stubFetcher
-	refsErr error
+	refsErr    error
+	prefetched int
+}
+
+func (s *stubSnapshot) PrefetchDiff() {
+	s.prefetched++
 }
 
 func (s *stubSnapshot) FetchRemoteConfigRefs() (config.RemoteConfigRefs, error) {
@@ -1979,6 +1984,9 @@ func TestExecuteWith(t *testing.T) {
 		wantCode   int
 		wantOut    string
 		wantErrOut string
+		// wantPrefetch is how often the diff fetch starts ahead of config
+		// loading; only remote targets overlap the two.
+		wantPrefetch int
 	}{
 		{
 			name:       "local scan prints findings",
@@ -2004,13 +2012,14 @@ func TestExecuteWith(t *testing.T) {
 			wantErrOut: "Config error: ",
 		},
 		{
-			name:       "remote config lookup fails",
-			args:       []string{"-R", "owner/repo", "7"},
-			getwd:      func() (string, error) { return "", errors.New("getwd must not be called for remote targets") },
-			snapshot:   &stubSnapshot{stubFetcher: &stubFetcher{}, refsErr: errors.New("refs boom")},
-			wantRepoPR: [2]string{"owner/repo", "7"},
-			wantCode:   1,
-			wantErrOut: "Remote config error: fetching remote refs: refs boom\n",
+			name:         "remote config lookup fails",
+			args:         []string{"-R", "owner/repo", "7"},
+			getwd:        func() (string, error) { return "", errors.New("getwd must not be called for remote targets") },
+			snapshot:     &stubSnapshot{stubFetcher: &stubFetcher{}, refsErr: errors.New("refs boom")},
+			wantRepoPR:   [2]string{"owner/repo", "7"},
+			wantCode:     1,
+			wantErrOut:   "Remote config error: fetching remote refs: refs boom\n",
+			wantPrefetch: 1,
 		},
 		{
 			name:       "scan failure is reported",
@@ -2046,6 +2055,9 @@ func TestExecuteWith(t *testing.T) {
 			}
 			if gotRepoPR != tt.wantRepoPR {
 				t.Fatalf("newSnapshot() got (repo, pr) = %q, want %q", gotRepoPR, tt.wantRepoPR)
+			}
+			if tt.snapshot.prefetched != tt.wantPrefetch {
+				t.Fatalf("PrefetchDiff() calls = %d, want %d", tt.snapshot.prefetched, tt.wantPrefetch)
 			}
 		})
 	}

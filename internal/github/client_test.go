@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"reflect"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -49,9 +50,32 @@ func staticSnapshotExec(prJSON, repoJSON string) Option {
 	})
 }
 
+// newGHCLIClient returns a client whose in-process GraphQL and diff clients
+// cannot be built, so every lookup takes the gh CLI fallback the test scripts.
+func newGHCLIClient(options ...Option) *Client {
+	unavailable := errors.New("in-process API unavailable")
+	return NewClient(append([]Option{
+		WithGraphQLClientFactory(func(string) (GraphQLClient, error) { return nil, unavailable }),
+		WithDiffClientFactory(func(string) (RESTClient, error) { return nil, unavailable }),
+	}, options...)...)
+}
+
+// sortedCalls orders gh invocations so tests can compare calls that run
+// concurrently, such as `gh pr view` and `gh repo view`.
+func sortedCalls(calls [][]string) [][]string {
+	sorted := append([][]string(nil), calls...)
+	sort.Slice(sorted, func(i, j int) bool {
+		return strings.Join(sorted[i], "\x00") < strings.Join(sorted[j], "\x00")
+	})
+	return sorted
+}
+
 func recordingSnapshotExec(calls *[][]string, prJSON, repoJSON, apiOut, apiErrOut string, apiErr error) Option {
+	var mu sync.Mutex
 	return WithExec(func(args ...string) (bytes.Buffer, bytes.Buffer, error) {
+		mu.Lock()
 		*calls = append(*calls, append([]string(nil), args...))
+		mu.Unlock()
 		if len(args) == 0 {
 			return buffers("", "", fmt.Errorf("unexpected empty gh call"))
 		}
@@ -201,7 +225,7 @@ func TestSnapshotRemoteConfigRefs(t *testing.T) {
 	repoJSON := testRepoMetaJSON("owner/repo", "https://github.example.com/owner/repo")
 	execOption := recordingSnapshotExec(&calls, prJSON, repoJSON, "", "", nil)
 
-	snapshot := NewClient(execOption).NewSnapshot("github.example.com/owner/repo", "42")
+	snapshot := newGHCLIClient(execOption).NewSnapshot("github.example.com/owner/repo", "42")
 	refs, err := snapshot.FetchRemoteConfigRefs()
 	if err != nil {
 		t.Fatalf("FetchRemoteConfigRefs() unexpected error: %v", err)
@@ -218,7 +242,7 @@ func TestSnapshotRemoteConfigRefs(t *testing.T) {
 		{"pr", "view", "--json", "baseRefName,baseRefOid,headRefOid,headRepository,headRepositoryOwner", "-R", "github.example.com/owner/repo", "42"},
 		{"repo", "view", "github.example.com/owner/repo", "--json", "defaultBranchRef,nameWithOwner,url"},
 	}
-	if !reflect.DeepEqual(calls, wantCalls) {
+	if !reflect.DeepEqual(sortedCalls(calls), wantCalls) {
 		t.Fatalf("ghExec calls = %v, expected %v", calls, wantCalls)
 	}
 	if refs.DefaultRepo != "github.example.com/owner/repo" || refs.BaseRepo != "github.example.com/owner/repo" || refs.HeadRepo != "github.example.com/fork/repo" {
@@ -235,7 +259,7 @@ func TestSnapshotRemoteConfigRefsOlderGH(t *testing.T) {
 	repoJSON := testRepoMetaJSON("owner/repo", "https://github.example.com/owner/repo")
 	execOption := staticSnapshotExec(prJSON, repoJSON)
 
-	refs, err := NewClient(execOption).NewSnapshot("github.example.com/owner/repo", "42").FetchRemoteConfigRefs()
+	refs, err := newGHCLIClient(execOption).NewSnapshot("github.example.com/owner/repo", "42").FetchRemoteConfigRefs()
 	if err != nil {
 		t.Fatalf("FetchRemoteConfigRefs() unexpected error: %v", err)
 	}
@@ -348,7 +372,7 @@ func TestSnapshotMetadataErrors(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			snapshot := NewClient(WithExec(tt.exec)).NewSnapshot("", "")
+			snapshot := newGHCLIClient(WithExec(tt.exec)).NewSnapshot("", "")
 			_, err := snapshot.FetchRemoteConfigRefs()
 			if err == nil || !strings.Contains(err.Error(), tt.wantContains) {
 				t.Fatalf("FetchRemoteConfigRefs() error = %v, expected to contain %q", err, tt.wantContains)
@@ -366,7 +390,7 @@ func TestSnapshotFetchDiff(t *testing.T) {
 		t.Parallel()
 		var calls [][]string
 		execOption := recordingSnapshotExec(&calls, validPR, validRepo, "diff --git a/x b/x\n", "", nil)
-		got, warning, err := NewClient(execOption).NewSnapshot("", "").FetchDiff()
+		got, warning, err := newGHCLIClient(execOption).NewSnapshot("", "").FetchDiff()
 		if err != nil {
 			t.Fatalf("FetchDiff() unexpected error = %v", err)
 		}
@@ -387,7 +411,7 @@ func TestSnapshotFetchDiff(t *testing.T) {
 		enterpriseRepo := testRepoMetaJSON("owner/repo", "https://github.example.com/owner/repo")
 		var calls [][]string
 		execOption := recordingSnapshotExec(&calls, validPR, enterpriseRepo, "diff", "", nil)
-		_, _, err := NewClient(execOption).NewSnapshot("github.example.com/owner/repo", "42").FetchDiff()
+		_, _, err := newGHCLIClient(execOption).NewSnapshot("github.example.com/owner/repo", "42").FetchDiff()
 		if err != nil {
 			t.Fatalf("FetchDiff() unexpected error = %v", err)
 		}
@@ -401,7 +425,7 @@ func TestSnapshotFetchDiff(t *testing.T) {
 		t.Parallel()
 		var calls [][]string
 		execOption := recordingSnapshotExec(&calls, validPR, validRepo, "", "  bad credentials  ", errors.New("exit 1"))
-		_, warning, err := NewClient(execOption).NewSnapshot("", "").FetchDiff()
+		_, warning, err := newGHCLIClient(execOption).NewSnapshot("", "").FetchDiff()
 		if err == nil || err.Error() != "bad credentials" {
 			t.Fatalf("FetchDiff() error = %v, expected bad credentials", err)
 		}
@@ -414,7 +438,7 @@ func TestSnapshotFetchDiff(t *testing.T) {
 		t.Parallel()
 		var calls [][]string
 		execOption := recordingSnapshotExec(&calls, validPR, validRepo, "", "", errors.New("exit 1"))
-		_, _, err := NewClient(execOption).NewSnapshot("", "").FetchDiff()
+		_, _, err := newGHCLIClient(execOption).NewSnapshot("", "").FetchDiff()
 		if err == nil || err.Error() != "exit 1" {
 			t.Fatalf("FetchDiff() error = %v, expected exit 1", err)
 		}
@@ -424,7 +448,7 @@ func TestSnapshotFetchDiff(t *testing.T) {
 		t.Parallel()
 		var calls [][]string
 		execOption := recordingSnapshotExec(&calls, validPR, validRepo, "ok", "deprecation notice", nil)
-		got, warning, err := NewClient(execOption).NewSnapshot("", "").FetchDiff()
+		got, warning, err := newGHCLIClient(execOption).NewSnapshot("", "").FetchDiff()
 		if err != nil {
 			t.Fatalf("FetchDiff() unexpected error = %v", err)
 		}
@@ -438,7 +462,7 @@ func TestSnapshotFetchDiff(t *testing.T) {
 		execOption := WithExec(func(args ...string) (bytes.Buffer, bytes.Buffer, error) {
 			return buffers("", "", errors.New("boom"))
 		})
-		_, _, err := NewClient(execOption).NewSnapshot("", "").FetchDiff()
+		_, _, err := newGHCLIClient(execOption).NewSnapshot("", "").FetchDiff()
 		if err == nil || err.Error() != "boom" {
 			t.Fatalf("FetchDiff() error = %v, expected boom", err)
 		}
@@ -467,7 +491,7 @@ func TestSnapshotSharesPinnedRevisions(t *testing.T) {
 		return rest, nil
 	})
 
-	client := NewClient(execOption, restOption)
+	client := newGHCLIClient(execOption, restOption)
 	snapshot := client.NewSnapshot("github.example.com/owner/repo", "42")
 	cfg, err := config.LoadRemote(snapshot, config.RemoteOptions{UseHeadConfig: true})
 	if err != nil {
@@ -654,7 +678,7 @@ func TestClientReusesOneRESTClientPerHost(t *testing.T) {
 		factoryCalls++
 		return rest, nil
 	})
-	client := NewClient(execOption, restOption)
+	client := newGHCLIClient(execOption, restOption)
 	snapshot := client.NewSnapshot("owner/repo", "42")
 
 	for i := 0; i < 2; i++ {
@@ -684,7 +708,7 @@ func TestSnapshotFetchFilesAtPRHeadEmptyPathsSkipsLookup(t *testing.T) {
 		t.Fatalf("unexpected REST client construction for empty paths: %q", host)
 		return nil, nil
 	})
-	got, err := NewClient(execOption, restOption).NewSnapshot("o/r", "1").FetchFilesAtPRHead(nil)
+	got, err := newGHCLIClient(execOption, restOption).NewSnapshot("o/r", "1").FetchFilesAtPRHead(nil)
 	if err != nil {
 		t.Fatalf("FetchFilesAtPRHead() unexpected error = %v", err)
 	}
@@ -702,7 +726,7 @@ func TestSnapshotFetchFilesAtPRHead(t *testing.T) {
 		execOption := WithExec(func(args ...string) (bytes.Buffer, bytes.Buffer, error) {
 			return bytes.Buffer{}, bytes.Buffer{}, errors.New("boom")
 		})
-		c := NewClient(execOption)
+		c := newGHCLIClient(execOption)
 		got, err := c.NewSnapshot("", "").FetchFilesAtPRHead([]string{"foo.go"})
 		if err == nil || err.Error() != "boom" {
 			t.Fatalf("expected boom error, got %v", err)
@@ -716,7 +740,7 @@ func TestSnapshotFetchFilesAtPRHead(t *testing.T) {
 		execOption := WithExec(func(args ...string) (bytes.Buffer, bytes.Buffer, error) {
 			return *bytes.NewBufferString("not-json"), bytes.Buffer{}, nil
 		})
-		c := NewClient(execOption)
+		c := newGHCLIClient(execOption)
 		_, err := c.NewSnapshot("", "").FetchFilesAtPRHead([]string{"foo.go"})
 		if err == nil {
 			t.Fatal("expected json error, got nil")
@@ -730,7 +754,7 @@ func TestSnapshotFetchFilesAtPRHead(t *testing.T) {
 			}
 			return *bytes.NewBufferString(repoJSON), bytes.Buffer{}, nil
 		})
-		c := NewClient(execOption)
+		c := newGHCLIClient(execOption)
 		_, err := c.NewSnapshot("", "").FetchFilesAtPRHead([]string{"foo.go"})
 		if err == nil || err.Error() != "could not determine PR head" {
 			t.Fatalf("expected PR head error, got %v", err)
@@ -742,7 +766,7 @@ func TestSnapshotFetchFilesAtPRHead(t *testing.T) {
 		restOption := WithRESTClientFactory(func(string) (RESTClient, error) {
 			return nil, errors.New("factory boom")
 		})
-		files, err := NewClient(execOption, restOption).NewSnapshot("o/r", "1").FetchFilesAtPRHead([]string{"foo.go"})
+		files, err := newGHCLIClient(execOption, restOption).NewSnapshot("o/r", "1").FetchFilesAtPRHead([]string{"foo.go"})
 		if err == nil || !strings.Contains(err.Error(), "factory boom") {
 			t.Fatalf("expected factory boom, got %v", err)
 		}
@@ -769,7 +793,7 @@ func TestSnapshotFetchFilesAtPRHead(t *testing.T) {
 			gotHost = host
 			return client, nil
 		})
-		c := NewClient(execOption, restOption)
+		c := newGHCLIClient(execOption, restOption)
 		got, err := c.NewSnapshot("o/r", "1").FetchFilesAtPRHead([]string{"foo.go"})
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -781,7 +805,7 @@ func TestSnapshotFetchFilesAtPRHead(t *testing.T) {
 			{"pr", "view", "--json", "baseRefName,baseRefOid,headRefOid,headRepository,headRepositoryOwner", "-R", "o/r", "1"},
 			{"repo", "view", "o/r", "--json", "defaultBranchRef,nameWithOwner,url"},
 		}
-		if !reflect.DeepEqual(calls, wantCalls) {
+		if !reflect.DeepEqual(sortedCalls(calls), wantCalls) {
 			t.Fatalf("ghExec calls = %v, expected %v", calls, wantCalls)
 		}
 		requests := client.requestsSnapshot()
@@ -825,7 +849,7 @@ func TestSnapshotFetchFilesAtPRHead(t *testing.T) {
 			return client, nil
 		})
 
-		got, err := NewClient(execOption, restOption).NewSnapshot("o/r", "1").FetchFilesAtPRHead(paths)
+		got, err := newGHCLIClient(execOption, restOption).NewSnapshot("o/r", "1").FetchFilesAtPRHead(paths)
 		if err != nil {
 			t.Fatalf("FetchFilesAtPRHead() unexpected error: %v", err)
 		}
@@ -853,7 +877,7 @@ func TestSnapshotFetchFilesAtPRHead(t *testing.T) {
 			return client, nil
 		})
 
-		got, err := NewClient(execOption, restOption).NewSnapshot("github.example.com/o/r", "1").FetchFilesAtPRHead([]string{".github/gh pr-todo.yml"})
+		got, err := newGHCLIClient(execOption, restOption).NewSnapshot("github.example.com/o/r", "1").FetchFilesAtPRHead([]string{".github/gh pr-todo.yml"})
 		if err != nil {
 			t.Fatalf("FetchFilesAtPRHead() unexpected error: %v", err)
 		}
@@ -880,7 +904,7 @@ func TestSnapshotFetchFilesAtPRHead(t *testing.T) {
 			}
 			return client, nil
 		})
-		c := NewClient(execOption, restOption)
+		c := newGHCLIClient(execOption, restOption)
 		got, err := c.NewSnapshot("", "").FetchFilesAtPRHead([]string{"foo.go", "bar.go"})
 		if err == nil || !strings.Contains(err.Error(), "failed to fetch 1") {
 			t.Fatalf("expected failed-to-fetch error, got %v", err)
@@ -912,7 +936,7 @@ func TestSnapshotFetchFilesAtPRHead(t *testing.T) {
 			return client, nil
 		})
 
-		got, err := NewClient(execOption, restOption).NewSnapshot("", "").FetchFilesAtPRHead([]string{"foo.go", "bar.go"})
+		got, err := newGHCLIClient(execOption, restOption).NewSnapshot("", "").FetchFilesAtPRHead([]string{"foo.go", "bar.go"})
 		if err == nil {
 			t.Fatal("expected failed-to-fetch error, got nil")
 		}
@@ -944,7 +968,7 @@ func TestSnapshotFetchFilesAtPRHeadOlderGH(t *testing.T) {
 		return client, nil
 	})
 
-	got, err := NewClient(execOption, restOption).NewSnapshot("owner/repo", "42").FetchFilesAtPRHead([]string{"foo.go"})
+	got, err := newGHCLIClient(execOption, restOption).NewSnapshot("owner/repo", "42").FetchFilesAtPRHead([]string{"foo.go"})
 	if err != nil {
 		t.Fatalf("FetchFilesAtPRHead() unexpected error: %v", err)
 	}
@@ -957,20 +981,26 @@ func TestSnapshotFetchFilesAtPRHeadOlderGH(t *testing.T) {
 	}
 }
 
-func TestDefaultRESTClient(t *testing.T) {
+func TestDefaultAPIClients(t *testing.T) {
 	t.Setenv("GH_CONFIG_DIR", t.TempDir())
 	t.Setenv("GH_HOST", "")
 	t.Setenv("GH_TOKEN", "test-token")
 	t.Setenv("GH_ENTERPRISE_TOKEN", "test-enterprise-token")
 
+	client := NewClient()
 	for _, host := range []string{"", "ghe.example.com"} {
 		t.Run(fmt.Sprintf("host %q", host), func(t *testing.T) {
-			client, err := defaultRESTClient(host)
-			if err != nil {
-				t.Fatalf("defaultRESTClient(%q) unexpected error: %v", host, err)
+			rest, err := client.restClientFactory(host)
+			if err != nil || rest == nil {
+				t.Fatalf("REST client for %q = %v, %v; expected client", host, rest, err)
 			}
-			if client == nil {
-				t.Fatalf("defaultRESTClient(%q) = nil, expected client", host)
+			diff, err := client.diffClientFactory(host)
+			if err != nil || diff == nil {
+				t.Fatalf("diff client for %q = %v, %v; expected client", host, diff, err)
+			}
+			graphQL, err := client.graphQLClientFactory(host)
+			if err != nil || graphQL == nil {
+				t.Fatalf("GraphQL client for %q = %v, %v; expected client", host, graphQL, err)
 			}
 		})
 	}

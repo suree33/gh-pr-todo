@@ -14,6 +14,41 @@ type RemoteConfigFetcher interface {
 	FetchFileAtRef(repo, path, ref string) ([]byte, bool, error)
 }
 
+// RemoteFile identifies one candidate config file at a repository revision.
+type RemoteFile struct {
+	Repo string
+	Ref  string
+	Path string
+}
+
+// RemoteLookupState is what a batch lookup established about one RemoteFile.
+type RemoteLookupState int
+
+const (
+	// RemoteLookupUnknown means the batch lookup could not decide; the file is
+	// fetched on its own with FetchFileAtRef.
+	RemoteLookupUnknown RemoteLookupState = iota
+	// RemoteLookupMissing means the file does not exist at the revision.
+	RemoteLookupMissing
+	// RemoteLookupFound means the file exists and Data holds its contents.
+	RemoteLookupFound
+)
+
+// RemoteFileLookup is the batch lookup result for one RemoteFile.
+type RemoteFileLookup struct {
+	State RemoteLookupState
+	Data  []byte
+}
+
+// RemoteConfigBatchFetcher is an optional RemoteConfigFetcher extension that
+// resolves every candidate config file in one round trip. It returns one
+// lookup per file, in order. Files it reports as RemoteLookupUnknown are
+// fetched one at a time with FetchFileAtRef, so errors and precedence are the
+// same as without batching.
+type RemoteConfigBatchFetcher interface {
+	LookupFilesAtRefs(files []RemoteFile) []RemoteFileLookup
+}
+
 // RemoteConfigRefs holds repository references used for remote config loading.
 type RemoteConfigRefs struct {
 	DefaultBranchRef string // e.g. "main"
@@ -31,6 +66,8 @@ type RemoteOptions struct {
 	// the base revision's. Off by default so a PR cannot loosen its own checks.
 	UseHeadConfig bool
 }
+
+var remoteConfigPaths = []string{".github/gh-pr-todo.yml", ".gh-pr-todo.yml"}
 
 // LoadRemote loads config files from remote repository references.
 // Precedence: PR base > default branch, with PR head first only when
@@ -61,6 +98,10 @@ func LoadRemote(fetcher RemoteConfigFetcher, opts RemoteOptions) (Config, error)
 		candidate{repo: refs.DefaultRepo, ref: defaultRef, scope: "default"},
 	)
 
+	// files lists every candidate path in precedence order; the first one
+	// that exists wins.
+	files := make([]RemoteFile, 0, len(candidates)*len(remoteConfigPaths))
+	scopes := make([]string, 0, cap(files))
 	type repoRef struct{ repo, ref string }
 	seen := make(map[repoRef]struct{}, len(candidates))
 	for _, candidate := range candidates {
@@ -73,7 +114,19 @@ func LoadRemote(fetcher RemoteConfigFetcher, opts RemoteOptions) (Config, error)
 		}
 		seen[key] = struct{}{}
 
-		cfg, found, err := loadRemoteRef(fetcher, candidate.repo, candidate.ref, candidate.scope)
+		for _, path := range remoteConfigPaths {
+			files = append(files, RemoteFile{Repo: candidate.repo, Ref: candidate.ref, Path: path})
+			scopes = append(scopes, candidate.scope)
+		}
+	}
+
+	lookups := make([]RemoteFileLookup, len(files))
+	if batch, ok := fetcher.(RemoteConfigBatchFetcher); ok {
+		copy(lookups, batch.LookupFilesAtRefs(files))
+	}
+
+	for i, file := range files {
+		cfg, found, err := loadRemoteFile(fetcher, file, scopes[i], lookups[i])
 		if err != nil {
 			return Config{}, err
 		}
@@ -85,20 +138,27 @@ func LoadRemote(fetcher RemoteConfigFetcher, opts RemoteOptions) (Config, error)
 	return Config{}, nil
 }
 
-func loadRemoteRef(fetcher RemoteConfigFetcher, repoName, ref, scope string) (Config, bool, error) {
-	for _, path := range []string{".github/gh-pr-todo.yml", ".gh-pr-todo.yml"} {
-		data, found, err := fetcher.FetchFileAtRef(repoName, path, ref)
+func loadRemoteFile(fetcher RemoteConfigFetcher, file RemoteFile, scope string, lookup RemoteFileLookup) (Config, bool, error) {
+	data := lookup.Data
+	switch lookup.State {
+	case RemoteLookupMissing:
+		return Config{}, false, nil
+	case RemoteLookupUnknown:
+		var found bool
+		var err error
+		data, found, err = fetcher.FetchFileAtRef(file.Repo, file.Path, file.Ref)
 		if err != nil {
-			return Config{}, false, fmt.Errorf("fetching %s from %s at %s (%s): %w", path, repoName, ref, scope, err)
+			return Config{}, false, fmt.Errorf("fetching %s from %s at %s (%s): %w", file.Path, file.Repo, file.Ref, scope, err)
 		}
-		if found {
-			source := fmt.Sprintf("%s:%s:%s", repoName, ref, path)
-			cfg, err := Parse(data, source)
-			if err != nil {
-				return Config{}, true, err
-			}
-			return cfg, true, nil
+		if !found {
+			return Config{}, false, nil
 		}
 	}
-	return Config{}, false, nil
+
+	source := fmt.Sprintf("%s:%s:%s", file.Repo, file.Ref, file.Path)
+	cfg, err := Parse(data, source)
+	if err != nil {
+		return Config{}, true, err
+	}
+	return cfg, true, nil
 }

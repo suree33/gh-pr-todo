@@ -1,4 +1,5 @@
-// Package github wraps the `gh` CLI and GitHub REST API to fetch pull request diffs and file contents.
+// Package github wraps the `gh` CLI and GitHub REST and GraphQL APIs to fetch
+// pull request diffs and file contents.
 package github
 
 import (
@@ -15,6 +16,7 @@ import (
 	"github.com/Suree33/gh-pr-todo/internal/config"
 	"github.com/cli/go-gh/v2"
 	"github.com/cli/go-gh/v2/pkg/api"
+	"github.com/cli/go-gh/v2/pkg/auth"
 )
 
 const maxConcurrentFileFetches = 8
@@ -33,12 +35,27 @@ type RESTClient interface {
 // RESTClientFactory creates a REST client for host.
 type RESTClientFactory func(host string) (RESTClient, error)
 
-// Client creates scan snapshots through injected gh and REST dependencies.
+// GraphQLClient is the subset of the GitHub GraphQL client used by this package.
+type GraphQLClient interface {
+	Do(query string, variables map[string]interface{}, response interface{}) error
+}
+
+// GraphQLClientFactory creates a GraphQL client for host.
+type GraphQLClientFactory func(host string) (GraphQLClient, error)
+
+// Client creates scan snapshots through injected gh, REST, and GraphQL
+// dependencies. In-process API requests are the fast path; the gh CLI is the
+// fallback whenever they fail, so failures report exactly what gh reports.
 type Client struct {
-	exec              ExecFunc
-	restClientFactory RESTClientFactory
-	restClientsMu     sync.Mutex
-	restClients       map[string]RESTClient
+	exec                 ExecFunc
+	restClientFactory    RESTClientFactory
+	diffClientFactory    RESTClientFactory
+	graphQLClientFactory GraphQLClientFactory
+
+	clientsMu      sync.Mutex
+	restClients    map[string]RESTClient
+	diffClients    map[string]RESTClient
+	graphQLClients map[string]GraphQLClient
 }
 
 // Option configures a Client.
@@ -51,30 +68,85 @@ func WithExec(exec ExecFunc) Option {
 	}
 }
 
-// WithRESTClientFactory overrides REST client construction.
+// WithRESTClientFactory overrides construction of the REST client that fetches
+// raw file contents.
 func WithRESTClientFactory(factory RESTClientFactory) Option {
 	return func(c *Client) {
 		c.restClientFactory = factory
 	}
 }
 
-func defaultRESTClient(host string) (RESTClient, error) {
-	options := api.ClientOptions{
-		Headers:      map[string]string{"Accept": rawContentsAccept},
-		LogIgnoreEnv: true,
+// WithDiffClientFactory overrides construction of the REST client that fetches
+// compare diffs.
+func WithDiffClientFactory(factory RESTClientFactory) Option {
+	return func(c *Client) {
+		c.diffClientFactory = factory
 	}
-	if host != "" {
-		options.Host = host
-	}
-	return api.NewRESTClient(options)
 }
 
-// NewClient returns a GitHub client using the real gh CLI and REST API.
+// WithGraphQLClientFactory overrides GraphQL client construction.
+func WithGraphQLClientFactory(factory GraphQLClientFactory) Option {
+	return func(c *Client) {
+		c.graphQLClientFactory = factory
+	}
+}
+
+// credentials resolves each host's token once per Client so the REST, diff,
+// and GraphQL clients share one lookup. For keyring-stored tokens go-gh runs
+// `gh auth token`, which would otherwise happen once per client.
+type credentials struct {
+	mu           sync.Mutex
+	tokens       map[string]string
+	defaultHost  func() (string, string)
+	tokenForHost func(host string) (string, string)
+}
+
+func newCredentials() *credentials {
+	return &credentials{defaultHost: auth.DefaultHost, tokenForHost: auth.TokenForHost}
+}
+
+func (c *credentials) options(host, accept string) api.ClientOptions {
+	options := api.ClientOptions{Host: host, LogIgnoreEnv: true}
+	if accept != "" {
+		options.Headers = map[string]string{"Accept": accept}
+	}
+
+	tokenHost := host
+	if tokenHost == "" {
+		tokenHost, _ = c.defaultHost()
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.tokens == nil {
+		c.tokens = make(map[string]string)
+	}
+	token, ok := c.tokens[tokenHost]
+	if !ok {
+		token, _ = c.tokenForHost(tokenHost)
+		c.tokens[tokenHost] = token
+	}
+	options.AuthToken = token
+	return options
+}
+
+func (c *credentials) restClientFactory(accept string) RESTClientFactory {
+	return func(host string) (RESTClient, error) {
+		return api.NewRESTClient(c.options(host, accept))
+	}
+}
+
+func (c *credentials) graphQLClient(host string) (GraphQLClient, error) {
+	return api.NewGraphQLClient(c.options(host, ""))
+}
+
+// NewClient returns a GitHub client using the real gh CLI and GitHub APIs.
 func NewClient(options ...Option) *Client {
+	creds := newCredentials()
 	client := &Client{
-		exec:              gh.Exec,
-		restClientFactory: defaultRESTClient,
-		restClients:       make(map[string]RESTClient),
+		exec:                 gh.Exec,
+		restClientFactory:    creds.restClientFactory(rawContentsAccept),
+		diffClientFactory:    creds.restClientFactory(compareDiffAccept),
+		graphQLClientFactory: creds.graphQLClient,
 	}
 	for _, option := range options {
 		option(client)
@@ -82,23 +154,36 @@ func NewClient(options ...Option) *Client {
 	return client
 }
 
-func (c *Client) restClientForHost(host string) (RESTClient, error) {
-	c.restClientsMu.Lock()
-	defer c.restClientsMu.Unlock()
+func cachedClient[T any](mu *sync.Mutex, cache *map[string]T, host string, factory func(string) (T, error)) (T, error) {
+	mu.Lock()
+	defer mu.Unlock()
 
-	if c.restClients == nil {
-		c.restClients = make(map[string]RESTClient)
+	if *cache == nil {
+		*cache = make(map[string]T)
 	}
-	if client, ok := c.restClients[host]; ok {
+	if client, ok := (*cache)[host]; ok {
 		return client, nil
 	}
 
-	client, err := c.restClientFactory(host)
+	client, err := factory(host)
 	if err != nil {
-		return nil, err
+		var zero T
+		return zero, err
 	}
-	c.restClients[host] = client
+	(*cache)[host] = client
 	return client, nil
+}
+
+func (c *Client) restClientForHost(host string) (RESTClient, error) {
+	return cachedClient(&c.clientsMu, &c.restClients, host, c.restClientFactory)
+}
+
+func (c *Client) diffClientForHost(host string) (RESTClient, error) {
+	return cachedClient(&c.clientsMu, &c.diffClients, host, c.diffClientFactory)
+}
+
+func (c *Client) graphQLClientForHost(host string) (GraphQLClient, error) {
+	return cachedClient(&c.clientsMu, &c.graphQLClients, host, c.graphQLClientFactory)
 }
 
 type prMeta struct {
@@ -136,6 +221,11 @@ type Snapshot struct {
 	refsOnce sync.Once
 	refs     config.RemoteConfigRefs
 	refsErr  error
+
+	diffOnce    sync.Once
+	diff        string
+	diffWarning string
+	diffErr     error
 }
 
 // NewSnapshot returns a scan snapshot for repo and pr. Metadata loading is
@@ -154,13 +244,13 @@ func (s *Snapshot) loadRefs() (config.RemoteConfigRefs, error) {
 func (c *Client) fetchSnapshotRefs(repo, pr string) (config.RemoteConfigRefs, error) {
 	refs := config.RemoteConfigRefs{}
 
-	prView, err := c.fetchPRMeta(repo, pr)
-	if err != nil {
-		return refs, err
-	}
-	repoView, err := c.fetchRepoMeta(repo)
-	if err != nil {
-		return refs, err
+	prView, repoView, ok := c.fetchMetaGraphQL(repo, pr)
+	if !ok {
+		var err error
+		prView, repoView, err = c.fetchMetaWithGH(repo, pr)
+		if err != nil {
+			return refs, err
+		}
 	}
 
 	host := snapshotHost(repo, repoView.URL)
@@ -182,6 +272,27 @@ func (c *Client) fetchSnapshotRefs(repo, pr string) (config.RemoteConfigRefs, er
 		return refs, fmt.Errorf("could not determine PR base revision")
 	}
 	return refs, nil
+}
+
+// fetchMetaWithGH loads PR and repository metadata through `gh pr view` and
+// `gh repo view`, which resolve every target form gh supports (current
+// branch, branch names, URLs). Both run concurrently; a PR lookup failure is
+// reported first, as when they ran in sequence.
+func (c *Client) fetchMetaWithGH(repo, pr string) (prMeta, repoMeta, error) {
+	var repoView repoMeta
+	var repoErr error
+	repoDone := make(chan struct{})
+	go func() {
+		defer close(repoDone)
+		repoView, repoErr = c.fetchRepoMeta(repo)
+	}()
+
+	prView, prErr := c.fetchPRMeta(repo, pr)
+	<-repoDone
+	if prErr != nil {
+		return prView, repoView, prErr
+	}
+	return prView, repoView, repoErr
 }
 
 func (c *Client) fetchRepoMeta(repo string) (repoMeta, error) {
@@ -217,14 +328,7 @@ func (s *Snapshot) FetchRemoteConfigRefs() (config.RemoteConfigRefs, error) {
 	return s.loadRefs()
 }
 
-func (c *Client) fetchRawFileContent(client RESTClient, repo, path, ref string) (data []byte, err error) {
-	_, repoPath := splitHostRepo(repo)
-	segments := strings.Split(path, "/")
-	for i, segment := range segments {
-		segments[i] = url.PathEscape(segment)
-	}
-	apiPath := fmt.Sprintf("repos/%s/contents/%s?ref=%s", repoPath, strings.Join(segments, "/"), url.QueryEscape(ref))
-	response, err := client.Request(http.MethodGet, apiPath, nil)
+func readResponse(response *http.Response, err error) (data []byte, readErr error) {
 	if err != nil {
 		return nil, err
 	}
@@ -233,10 +337,20 @@ func (c *Client) fetchRawFileContent(client RESTClient, repo, path, ref string) 
 	}
 	defer func() {
 		if closeErr := response.Body.Close(); closeErr != nil {
-			err = errors.Join(err, fmt.Errorf("closing REST response body: %w", closeErr))
+			readErr = errors.Join(readErr, fmt.Errorf("closing REST response body: %w", closeErr))
 		}
 	}()
 	return io.ReadAll(response.Body)
+}
+
+func (c *Client) fetchRawFileContent(client RESTClient, repo, path, ref string) ([]byte, error) {
+	_, repoPath := splitHostRepo(repo)
+	segments := strings.Split(path, "/")
+	for i, segment := range segments {
+		segments[i] = url.PathEscape(segment)
+	}
+	apiPath := fmt.Sprintf("repos/%s/contents/%s?ref=%s", repoPath, strings.Join(segments, "/"), url.QueryEscape(ref))
+	return readResponse(client.Request(http.MethodGet, apiPath, nil))
 }
 
 func isRESTNotFound(err error) bool {
@@ -266,6 +380,12 @@ func (c *Client) FetchFileAtRef(repo, path, ref string) ([]byte, bool, error) {
 // FetchFileAtRef fetches a file through the snapshot's shared REST clients.
 func (s *Snapshot) FetchFileAtRef(repo, path, ref string) ([]byte, bool, error) {
 	return s.client.FetchFileAtRef(repo, path, ref)
+}
+
+// LookupFilesAtRefs resolves every candidate config file in one GraphQL
+// request per host. It implements config.RemoteConfigBatchFetcher.
+func (s *Snapshot) LookupFilesAtRefs(files []config.RemoteFile) []config.RemoteFileLookup {
+	return s.client.lookupFilesAtRefs(files)
 }
 
 func splitHostRepo(repo string) (string, string) {
@@ -315,24 +435,44 @@ func (c *Client) fetchPRMeta(repo, pr string) (prMeta, error) {
 	return meta, err
 }
 
+// PrefetchDiff starts fetching the diff in the background so it overlaps
+// with remote config loading. FetchDiff returns the same result and never
+// fetches twice.
+func (s *Snapshot) PrefetchDiff() {
+	go s.loadDiff()
+}
+
+func (s *Snapshot) loadDiff() {
+	s.diffOnce.Do(func() {
+		s.diff, s.diffWarning, s.diffErr = s.fetchDiff()
+	})
+}
+
 // FetchDiff fetches the pull request diff between the snapshot's pinned base
 // and head revisions. A non-empty second return value is stderr produced by gh
 // despite a successful fetch; callers decide how to report it.
 func (s *Snapshot) FetchDiff() (string, string, error) {
+	s.loadDiff()
+	return s.diff, s.diffWarning, s.diffErr
+}
+
+func (s *Snapshot) fetchDiff() (string, string, error) {
 	refs, err := s.loadRefs()
 	if err != nil {
 		return "", "", err
 	}
 
 	host, repoPath := splitHostRepo(refs.BaseRepo)
+	apiPath := fmt.Sprintf("repos/%s/compare/%s...%s", repoPath, refs.BaseRefOid, refs.HeadRefOid)
+	if diff, ok := s.client.fetchDiffInProcess(host, apiPath); ok {
+		return diff, "", nil
+	}
+
 	args := []string{"api"}
 	if host != "" {
 		args = append(args, "--hostname", host)
 	}
-	args = append(args,
-		"-H", "Accept: "+compareDiffAccept,
-		fmt.Sprintf("repos/%s/compare/%s...%s", repoPath, refs.BaseRefOid, refs.HeadRefOid),
-	)
+	args = append(args, "-H", "Accept: "+compareDiffAccept, apiPath)
 	stdOut, stdErr, err := s.client.exec(args...)
 	if err != nil {
 		if msg := strings.TrimSpace(stdErr.String()); msg != "" {
@@ -341,6 +481,21 @@ func (s *Snapshot) FetchDiff() (string, string, error) {
 		return "", "", err
 	}
 	return stdOut.String(), stdErr.String(), nil
+}
+
+// fetchDiffInProcess fetches the compare diff with the in-process REST
+// client. ok is false on any failure so the caller can retry through
+// `gh api`, which reports errors the way earlier versions did.
+func (c *Client) fetchDiffInProcess(host, apiPath string) (string, bool) {
+	client, err := c.diffClientForHost(host)
+	if err != nil {
+		return "", false
+	}
+	data, err := readResponse(client.Request(http.MethodGet, apiPath, nil))
+	if err != nil {
+		return "", false
+	}
+	return string(data), true
 }
 
 // FetchFilesAtPRHead fetches the contents of paths at the snapshot's pinned

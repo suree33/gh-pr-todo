@@ -4,10 +4,11 @@ go 1.26.7
 
 require (
 	charm.land/huh/v2 v2.0.3
+	github.com/bmatcuk/doublestar/v4 v4.9.2
 	github.com/briandowns/spinner v1.23.2
 	github.com/cli/go-gh/v2 v2.17.0
 	github.com/fatih/color v1.19.0
-	github.com/odvcencio/gotreesitter v0.58.0
+	github.com/odvcencio/gotreesitter v0.59.0
 	github.com/spf13/pflag v1.1.0
 	golang.org/x/term v0.48.0
 	gopkg.in/yaml.v3 v3.0.1
@@ -19,7 +20,6 @@ require (
 	charm.land/lipgloss/v2 v2.0.6 // indirect
 	github.com/atotto/clipboard v0.1.4 // indirect
 	github.com/aymanbagabas/go-osc52/v2 v2.0.1 // indirect
-	github.com/bmatcuk/doublestar/v4 v4.9.2 // indirect
 	github.com/catppuccin/go v0.2.0 // indirect
 	github.com/charmbracelet/colorprofile v0.4.3 // indirect
 	github.com/charmbracelet/ultraviolet v0.0.0-20260811164956-006e29f97886 // indirect

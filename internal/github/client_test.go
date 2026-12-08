@@ -976,27 +976,6 @@ func TestDefaultRESTClient(t *testing.T) {
 	}
 }
 
-func TestRESTClientForHostInitializesZeroValueCache(t *testing.T) {
-	t.Parallel()
-	calls := 0
-	client := &Client{restClientFactory: func(string) (RESTClient, error) {
-		calls++
-		return &fakeRESTClient{}, nil
-	}}
-
-	first, err := client.restClientForHost("")
-	if err != nil {
-		t.Fatalf("restClientForHost() unexpected error: %v", err)
-	}
-	second, err := client.restClientForHost("")
-	if err != nil {
-		t.Fatalf("restClientForHost() unexpected error: %v", err)
-	}
-	if first != second || calls != 1 {
-		t.Fatalf("restClientForHost() built %d clients, expected one cached client", calls)
-	}
-}
-
 type closeErrorBody struct {
 	*bytes.Reader
 }

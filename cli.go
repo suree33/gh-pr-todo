@@ -90,7 +90,7 @@ var defaultDeps = deps{
 	newSnapshot:   newGitHubSnapshot,
 }
 
-func newGitHubSnapshot(repo, pr string) snapshot {
+func newGitHubSnapshot(repo, pr string) snapshot { // coverage-ignore: production wiring to the real GitHub client; tests inject deps.newSnapshot
 	return ghclient.NewClient().NewSnapshot(repo, pr)
 }
 

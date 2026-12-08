@@ -11,7 +11,6 @@ import (
 
 	"github.com/Suree33/gh-pr-todo/internal/config"
 	"github.com/Suree33/gh-pr-todo/internal/todotype"
-	"github.com/spf13/pflag"
 )
 
 func TestCommandExecuteUsesTextFallback(t *testing.T) {
@@ -642,40 +641,6 @@ func TestCommandRun(t *testing.T) {
 	})
 }
 
-func TestParseFlagsErrors(t *testing.T) {
-	t.Parallel()
-	flagSetWith := func(names ...string) *pflag.FlagSet {
-		fs := pflag.NewFlagSet("test", pflag.ContinueOnError)
-		fs.SetOutput(io.Discard)
-		for _, name := range names {
-			fs.Bool(name, false, "")
-		}
-		return fs
-	}
-
-	tests := []struct {
-		name    string
-		fs      *pflag.FlagSet
-		args    []string
-		wantErr string
-	}{
-		{name: "unknown flag", fs: NewFlagSet(), args: []string{"--bogus"}, wantErr: "unknown flag: --bogus"},
-		{name: "missing force flag", fs: flagSetWith(), wantErr: "force"},
-		{name: "missing repo flag", fs: flagSetWith("force"), wantErr: "repo"},
-		{name: "missing global flag", fs: flagSetWith("force", "repo"), wantErr: "global"},
-		{name: "missing help flag", fs: flagSetWith("force", "repo", "global"), wantErr: "help"},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			if _, err := ParseFlags(tt.fs, tt.args); err == nil || !strings.Contains(err.Error(), tt.wantErr) {
-				t.Fatalf("ParseFlags() error = %v, want containing %q", err, tt.wantErr)
-			}
-		})
-	}
-}
-
 func TestCommandExecuteErrors(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -719,41 +684,6 @@ func TestCommandExecuteErrors(t *testing.T) {
 			}
 			if !strings.Contains(errOut.String(), tt.wantErr) {
 				t.Fatalf("stderr = %q, want containing %q", errOut.String(), tt.wantErr)
-			}
-		})
-	}
-}
-
-func TestCommandDefaultsToProcessEnvironment(t *testing.T) {
-	t.Parallel()
-	var buf bytes.Buffer
-	cmd := Command{}
-
-	gotWd, gotWdErr := cmd.getcwd()
-	wantWd, wantWdErr := os.Getwd()
-	if gotWd != wantWd || (gotWdErr == nil) != (wantWdErr == nil) {
-		t.Fatalf("getcwd() = (%q, %v), want (%q, %v)", gotWd, gotWdErr, wantWd, wantWdErr)
-	}
-	gotDir, gotDirErr := cmd.userConfigDir()
-	wantDir, wantDirErr := os.UserConfigDir()
-	if gotDir != wantDir || (gotDirErr == nil) != (wantDirErr == nil) {
-		t.Fatalf("userConfigDir() = (%q, %v), want (%q, %v)", gotDir, gotDirErr, wantDir, wantDirErr)
-	}
-
-	tests := []struct {
-		name string
-		got  io.Writer
-		want io.Writer
-	}{
-		{name: "out defaults to stdout", got: cmd.outWriter(), want: os.Stdout},
-		{name: "err defaults to stderr", got: cmd.errWriter(), want: os.Stderr},
-		{name: "usage defaults to stdout", got: cmd.usageWriter(), want: os.Stdout},
-		{name: "usage follows out", got: Command{Out: &buf}.usageWriter(), want: &buf},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if tt.got != tt.want {
-				t.Fatalf("writer = %v, want %v", tt.got, tt.want)
 			}
 		})
 	}

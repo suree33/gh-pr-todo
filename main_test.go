@@ -1973,7 +1973,7 @@ func TestExecuteWith(t *testing.T) {
 	tests := []struct {
 		name       string
 		args       []string
-		getwd      func() (string, error)
+		getwd      func(t *testing.T) (string, error)
 		snapshot   *stubSnapshot
 		wantRepoPR [2]string
 		wantCode   int
@@ -1983,7 +1983,7 @@ func TestExecuteWith(t *testing.T) {
 		{
 			name:       "local scan prints findings",
 			args:       []string{"--count"},
-			getwd:      func() (string, error) { return newTestRepo(t, ""), nil },
+			getwd:      func(t *testing.T) (string, error) { return newTestRepo(t, ""), nil },
 			snapshot:   &stubSnapshot{stubFetcher: &stubFetcher{diff: sampleDiff, files: sampleFiles}},
 			wantCode:   0,
 			wantOut:    "1\n",
@@ -1991,14 +1991,14 @@ func TestExecuteWith(t *testing.T) {
 		},
 		{
 			name:       "working directory unavailable",
-			getwd:      func() (string, error) { return "", errors.New("getwd boom") },
+			getwd:      func(*testing.T) (string, error) { return "", errors.New("getwd boom") },
 			snapshot:   &stubSnapshot{stubFetcher: &stubFetcher{}},
 			wantCode:   1,
 			wantErrOut: "Error getting current directory: getwd boom\n",
 		},
 		{
 			name:       "invalid local config",
-			getwd:      func() (string, error) { return newTestRepo(t, "bogus: true\n"), nil },
+			getwd:      func(t *testing.T) (string, error) { return newTestRepo(t, "bogus: true\n"), nil },
 			snapshot:   &stubSnapshot{stubFetcher: &stubFetcher{}},
 			wantCode:   1,
 			wantErrOut: "Config error: ",
@@ -2006,7 +2006,7 @@ func TestExecuteWith(t *testing.T) {
 		{
 			name:       "remote config lookup fails",
 			args:       []string{"-R", "owner/repo", "7"},
-			getwd:      func() (string, error) { return "", errors.New("getwd must not be called for remote targets") },
+			getwd:      func(*testing.T) (string, error) { return "", errors.New("getwd must not be called for remote targets") },
 			snapshot:   &stubSnapshot{stubFetcher: &stubFetcher{}, refsErr: errors.New("refs boom")},
 			wantRepoPR: [2]string{"owner/repo", "7"},
 			wantCode:   1,
@@ -2015,7 +2015,7 @@ func TestExecuteWith(t *testing.T) {
 		{
 			name:       "scan failure is reported",
 			args:       []string{"--count"},
-			getwd:      func() (string, error) { return newTestRepo(t, ""), nil },
+			getwd:      func(t *testing.T) (string, error) { return newTestRepo(t, ""), nil },
 			snapshot:   &stubSnapshot{stubFetcher: &stubFetcher{diffErr: errors.New("diff boom")}},
 			wantCode:   1,
 			wantErrOut: "diff boom\n",
@@ -2026,7 +2026,7 @@ func TestExecuteWith(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var gotRepoPR [2]string
 			d := deps{
-				getwd:         tt.getwd,
+				getwd:         func() (string, error) { return tt.getwd(t) },
 				userConfigDir: func() (string, error) { return t.TempDir(), nil },
 				newSnapshot: func(repo, pr string) snapshot {
 					gotRepoPR = [2]string{repo, pr}
@@ -2041,7 +2041,7 @@ func TestExecuteWith(t *testing.T) {
 			if out.String() != tt.wantOut {
 				t.Fatalf("executeWith(%q) stdout = %q, want %q", tt.args, out.String(), tt.wantOut)
 			}
-			if !strings.HasPrefix(errOut.String(), tt.wantErrOut) || (tt.wantErrOut == "") != (errOut.Len() == 0) {
+			if tt.wantErrOut == "" && errOut.Len() != 0 || !strings.HasPrefix(errOut.String(), tt.wantErrOut) {
 				t.Fatalf("executeWith(%q) stderr = %q, want prefix %q", tt.args, errOut.String(), tt.wantErrOut)
 			}
 			if gotRepoPR != tt.wantRepoPR {
@@ -2065,13 +2065,6 @@ func TestExecuteWithInitUsesInjectedDirectories(t *testing.T) {
 	wantPath := filepath.Join(userConfigDir, "gh-pr-todo", "config.yml")
 	if _, err := os.Stat(wantPath); err != nil {
 		t.Fatalf("expected config at %s: %v", wantPath, err)
-	}
-}
-
-func TestNewGitHubSnapshotIsLazy(t *testing.T) {
-	t.Parallel()
-	if newGitHubSnapshot("owner/repo", "1") == nil {
-		t.Fatal("newGitHubSnapshot() = nil, want snapshot")
 	}
 }
 

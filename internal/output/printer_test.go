@@ -300,3 +300,26 @@ func TestPrintCount(t *testing.T) {
 		})
 	}
 }
+
+func TestSanitizeTerminalControlCharacters(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{name: "plain text unchanged", in: "TODO: 日本語", want: "TODO: 日本語"},
+		{name: "named escapes", in: "\a\b\f\n\r\t\v", want: `\a\b\f\n\r\t\v`},
+		{name: "other C0 and DEL as hex", in: "a\x01b\x1bc\x7f", want: `a\x01b\x1bc\x7f`},
+		{name: "C1 as unicode escape", in: "a\u0085b\u009bc", want: `a\u0085b\u009bc`},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := sanitizeTerminalControlCharacters(tt.in); got != tt.want {
+				t.Errorf("sanitizeTerminalControlCharacters(%q) = %q, want %q", tt.in, got, tt.want)
+			}
+		})
+	}
+}

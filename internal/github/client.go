@@ -86,9 +86,6 @@ func (c *Client) restClientForHost(host string) (RESTClient, error) {
 	c.restClientsMu.Lock()
 	defer c.restClientsMu.Unlock()
 
-	if c.restClients == nil {
-		c.restClients = make(map[string]RESTClient)
-	}
 	if client, ok := c.restClients[host]; ok {
 		return client, nil
 	}

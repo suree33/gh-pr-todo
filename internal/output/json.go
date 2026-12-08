@@ -13,10 +13,8 @@ import (
 type workflowCommandSafeString string
 
 func (s workflowCommandSafeString) MarshalJSON() ([]byte, error) {
-	encoded, err := json.Marshal(string(s))
-	if err != nil {
-		return nil, err
-	}
+	// Marshaling a Go string cannot fail.
+	encoded, _ := json.Marshal(string(s))
 	encoded = bytes.ReplaceAll(encoded, []byte("##["), []byte(`#\u0023[`))
 	encoded = bytes.ReplaceAll(encoded, []byte("::"), []byte(`:\u003a`))
 	return encoded, nil

@@ -956,3 +956,65 @@ func TestSnapshotFetchFilesAtPRHeadOlderGH(t *testing.T) {
 		t.Fatalf("REST requests = %v, expected %v", requests, wantRequests)
 	}
 }
+
+func TestDefaultRESTClient(t *testing.T) {
+	t.Setenv("GH_CONFIG_DIR", t.TempDir())
+	t.Setenv("GH_HOST", "")
+	t.Setenv("GH_TOKEN", "test-token")
+	t.Setenv("GH_ENTERPRISE_TOKEN", "test-enterprise-token")
+
+	for _, host := range []string{"", "ghe.example.com"} {
+		t.Run(fmt.Sprintf("host %q", host), func(t *testing.T) {
+			client, err := defaultRESTClient(host)
+			if err != nil {
+				t.Fatalf("defaultRESTClient(%q) unexpected error: %v", host, err)
+			}
+			if client == nil {
+				t.Fatalf("defaultRESTClient(%q) = nil, expected client", host)
+			}
+		})
+	}
+}
+
+type closeErrorBody struct {
+	*bytes.Reader
+}
+
+func (closeErrorBody) Close() error { return errors.New("close boom") }
+
+func TestFetchFileAtRefResponseErrors(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name     string
+		response *http.Response
+		wantErr  string
+	}{
+		{name: "nil response", response: nil, wantErr: "REST client returned an empty response"},
+		{name: "nil body", response: &http.Response{StatusCode: http.StatusOK}, wantErr: "REST client returned an empty response"},
+		{
+			name:     "body close failure",
+			response: &http.Response{StatusCode: http.StatusOK, Body: closeErrorBody{Reader: bytes.NewReader([]byte("data"))}},
+			wantErr:  "closing REST response body: close boom",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			client := &fakeRESTClient{handler: func(string, string) (*http.Response, error) {
+				return tt.response, nil
+			}}
+			restOption := WithRESTClientFactory(func(string) (RESTClient, error) {
+				return client, nil
+			})
+
+			_, found, err := NewClient(restOption).FetchFileAtRef("owner/repo", ".gh-pr-todo.yml", "main")
+			if found {
+				t.Fatal("FetchFileAtRef() found = true, expected false")
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("FetchFileAtRef() error = %v, expected to contain %q", err, tt.wantErr)
+			}
+		})
+	}
+}

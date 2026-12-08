@@ -6,9 +6,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/Suree33/gh-pr-todo/internal/config"
 	"github.com/Suree33/gh-pr-todo/internal/pathfilter"
 	"github.com/Suree33/gh-pr-todo/internal/todotype"
 	"github.com/spf13/pflag"
@@ -1933,5 +1935,229 @@ func TestParseCLIArgs(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+type stubSnapshot struct {
+	*stubFetcher
+	refsErr error
+}
+
+func (s *stubSnapshot) FetchRemoteConfigRefs() (config.RemoteConfigRefs, error) {
+	return config.RemoteConfigRefs{}, s.refsErr
+}
+
+func (s *stubSnapshot) FetchFileAtRef(string, string, string) ([]byte, bool, error) {
+	return nil, false, nil
+}
+
+func newTestRepo(t *testing.T, rootConfig string) string {
+	t.Helper()
+	repoRoot := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(repoRoot, ".git"), 0755); err != nil {
+		t.Fatalf("MkdirAll() error: %v", err)
+	}
+	if rootConfig != "" {
+		if err := os.WriteFile(filepath.Join(repoRoot, ".gh-pr-todo.yml"), []byte(rootConfig), 0644); err != nil {
+			t.Fatalf("WriteFile() error: %v", err)
+		}
+	}
+	return repoRoot
+}
+
+func TestExecuteWith(t *testing.T) {
+	t.Setenv("CI", "")
+	t.Setenv("GITHUB_ACTIONS", "")
+	sampleFiles := map[string][]byte{"foo.go": []byte("package foo\n// TODO: add bar\n")}
+
+	tests := []struct {
+		name       string
+		args       []string
+		getwd      func(t *testing.T) (string, error)
+		snapshot   *stubSnapshot
+		wantRepoPR [2]string
+		wantCode   int
+		wantOut    string
+		wantErrOut string
+	}{
+		{
+			name:       "local scan prints findings",
+			args:       []string{"--count"},
+			getwd:      func(t *testing.T) (string, error) { return newTestRepo(t, ""), nil },
+			snapshot:   &stubSnapshot{stubFetcher: &stubFetcher{diff: sampleDiff, files: sampleFiles}},
+			wantCode:   0,
+			wantOut:    "1\n",
+			wantErrOut: "",
+		},
+		{
+			name:       "working directory unavailable",
+			getwd:      func(*testing.T) (string, error) { return "", errors.New("getwd boom") },
+			snapshot:   &stubSnapshot{stubFetcher: &stubFetcher{}},
+			wantCode:   1,
+			wantErrOut: "Error getting current directory: getwd boom\n",
+		},
+		{
+			name:       "invalid local config",
+			getwd:      func(t *testing.T) (string, error) { return newTestRepo(t, "bogus: true\n"), nil },
+			snapshot:   &stubSnapshot{stubFetcher: &stubFetcher{}},
+			wantCode:   1,
+			wantErrOut: "Config error: ",
+		},
+		{
+			name:       "remote config lookup fails",
+			args:       []string{"-R", "owner/repo", "7"},
+			getwd:      func(*testing.T) (string, error) { return "", errors.New("getwd must not be called for remote targets") },
+			snapshot:   &stubSnapshot{stubFetcher: &stubFetcher{}, refsErr: errors.New("refs boom")},
+			wantRepoPR: [2]string{"owner/repo", "7"},
+			wantCode:   1,
+			wantErrOut: "Remote config error: fetching remote refs: refs boom\n",
+		},
+		{
+			name:       "scan failure is reported",
+			args:       []string{"--count"},
+			getwd:      func(t *testing.T) (string, error) { return newTestRepo(t, ""), nil },
+			snapshot:   &stubSnapshot{stubFetcher: &stubFetcher{diffErr: errors.New("diff boom")}},
+			wantCode:   1,
+			wantErrOut: "diff boom\n",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var gotRepoPR [2]string
+			d := deps{
+				getwd:         func() (string, error) { return tt.getwd(t) },
+				userConfigDir: func() (string, error) { return t.TempDir(), nil },
+				newSnapshot: func(repo, pr string) snapshot {
+					gotRepoPR = [2]string{repo, pr}
+					return tt.snapshot
+				},
+			}
+			var out, errOut bytes.Buffer
+			code := executeWith(d, tt.args, strings.NewReader(""), &out, &errOut)
+			if code != tt.wantCode {
+				t.Fatalf("executeWith(%q) code = %d, want %d (stderr=%q)", tt.args, code, tt.wantCode, errOut.String())
+			}
+			if out.String() != tt.wantOut {
+				t.Fatalf("executeWith(%q) stdout = %q, want %q", tt.args, out.String(), tt.wantOut)
+			}
+			if tt.wantErrOut == "" && errOut.Len() != 0 || !strings.HasPrefix(errOut.String(), tt.wantErrOut) {
+				t.Fatalf("executeWith(%q) stderr = %q, want prefix %q", tt.args, errOut.String(), tt.wantErrOut)
+			}
+			if gotRepoPR != tt.wantRepoPR {
+				t.Fatalf("newSnapshot() got (repo, pr) = %q, want %q", gotRepoPR, tt.wantRepoPR)
+			}
+		})
+	}
+}
+
+func TestExecuteWithInitUsesInjectedDirectories(t *testing.T) {
+	userConfigDir := t.TempDir()
+	d := deps{
+		getwd:         func() (string, error) { return "", errors.New("getwd must not be called for --global") },
+		userConfigDir: func() (string, error) { return userConfigDir, nil },
+	}
+	var out, errOut bytes.Buffer
+
+	if code := executeWith(d, []string{"init", "--global"}, strings.NewReader(""), &out, &errOut); code != 0 {
+		t.Fatalf("executeWith(init --global) code = %d, want 0 (stderr=%q)", code, errOut.String())
+	}
+	wantPath := filepath.Join(userConfigDir, "gh-pr-todo", "config.yml")
+	if _, err := os.Stat(wantPath); err != nil {
+		t.Fatalf("expected config at %s: %v", wantPath, err)
+	}
+}
+
+func TestFlagTypes(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		flag pflag.Value
+		want string
+	}{
+		{flag: newSeverityFlag(), want: "severity"},
+		{flag: newIgnoreFlag(), want: "ignore"},
+		{flag: newIgnorePathFlag(), want: "ignore-path"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.want, func(t *testing.T) {
+			if got := tt.flag.Type(); got != tt.want {
+				t.Fatalf("Type() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+type failingWriteCloser struct {
+	writeErr error
+	closeErr error
+	closed   bool
+}
+
+func (w *failingWriteCloser) Write(p []byte) (int, error) {
+	if w.writeErr != nil {
+		return 0, w.writeErr
+	}
+	return len(p), nil
+}
+
+func (w *failingWriteCloser) Close() error {
+	w.closed = true
+	return w.closeErr
+}
+
+func TestWriteJSONAndClose(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		writer  *failingWriteCloser
+		wantErr string
+	}{
+		{name: "success", writer: &failingWriteCloser{}},
+		{name: "write failure still closes", writer: &failingWriteCloser{writeErr: errors.New("disk full")}, wantErr: `writing JSON output file "scan.json": disk full`},
+		{name: "close failure", writer: &failingWriteCloser{closeErr: errors.New("flush failed")}, wantErr: `closing JSON output file "scan.json": flush failed`},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := writeJSONAndClose(tt.writer, "scan.json", nil, todotype.DefaultPolicy())
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("writeJSONAndClose() unexpected error: %v", err)
+				}
+			} else if err == nil || err.Error() != tt.wantErr {
+				t.Fatalf("writeJSONAndClose() error = %v, want %q", err, tt.wantErr)
+			}
+			if !tt.writer.closed {
+				t.Fatal("writeJSONAndClose() did not close the file")
+			}
+		})
+	}
+}
+
+func TestRunJSONReturnsStdoutWriteError(t *testing.T) {
+	fetcher := &stubFetcher{diff: sampleDiff, files: map[string][]byte{"foo.go": []byte("package foo\n// TODO: add bar\n")}}
+	out := &failingWriteCloser{writeErr: errors.New("broken pipe")}
+	var errOut bytes.Buffer
+
+	result, err := runJSON(fetcher, todotype.DefaultPolicy(), out, &errOut)
+	if err == nil || err.Error() != "writing JSON output: broken pipe" {
+		t.Fatalf("runJSON() error = %v, want writing JSON output: broken pipe", err)
+	}
+	if !reflect.DeepEqual(result, runResult{}) {
+		t.Fatalf("runJSON() result = %+v, want zero result", result)
+	}
+}
+
+func TestRunScanAndOutputSkipsJSONFileOnScanError(t *testing.T) {
+	jsonPath := filepath.Join(t.TempDir(), "scan.json")
+	fetcher := &stubFetcher{diffErr: errors.New("boom")}
+	var out, errOut bytes.Buffer
+
+	_, err := runScanAndOutput(fetcher, cliOptions{isCount: true, jsonFile: jsonPath}, false, todotype.DefaultPolicy(), &out, &errOut)
+	if err == nil || err.Error() != "boom" {
+		t.Fatalf("runScanAndOutput() error = %v, want boom", err)
+	}
+	if _, statErr := os.Stat(jsonPath); !os.IsNotExist(statErr) {
+		t.Fatalf("JSON file stat error = %v, want not exist", statErr)
 	}
 }

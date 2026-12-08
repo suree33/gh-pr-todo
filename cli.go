@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Suree33/gh-pr-todo/internal/config"
 	ghclient "github.com/Suree33/gh-pr-todo/internal/github"
 	"github.com/Suree33/gh-pr-todo/internal/initcmd"
 	"github.com/Suree33/gh-pr-todo/internal/output"
@@ -70,7 +71,34 @@ func registerFlags(fs *pflag.FlagSet, repo *string, nameOnly, isCount, isJSON *b
 	fs.Var(ignorePathFlag, "ignore-path", "Ignore files matching a repository-relative glob pattern (repeatable, extends ignore_paths). Example: --ignore-path 'vendor/**'")
 }
 
+// snapshot is the PR view a run scans and loads remote config from.
+type snapshot interface {
+	scan.Source
+	config.RemoteConfigFetcher
+}
+
+// deps holds the process-level dependencies of a run so tests can replace them.
+type deps struct {
+	getwd         func() (string, error)
+	userConfigDir func() (string, error)
+	newSnapshot   func(repo, pr string) snapshot
+}
+
+var defaultDeps = deps{
+	getwd:         os.Getwd,
+	userConfigDir: os.UserConfigDir,
+	newSnapshot:   newGitHubSnapshot,
+}
+
+func newGitHubSnapshot(repo, pr string) snapshot { // coverage-ignore: production wiring to the real GitHub client; tests inject deps.newSnapshot
+	return ghclient.NewClient().NewSnapshot(repo, pr)
+}
+
 func execute(args []string, in io.Reader, out, errOut io.Writer) int {
+	return executeWith(defaultDeps, args, in, out, errOut)
+}
+
+func executeWith(d deps, args []string, in io.Reader, out, errOut io.Writer) int {
 	// Check for init subcommand before the main pflag parsing, so "init"
 	// is not treated as a PR/branch argument.
 	if len(args) > 0 && args[0] == "init" {
@@ -79,8 +107,8 @@ func execute(args []string, in io.Reader, out, errOut io.Writer) int {
 			Out:           out,
 			ErrOut:        errOut,
 			UsageOut:      out,
-			Getwd:         os.Getwd,
-			UserConfigDir: os.UserConfigDir,
+			Getwd:         d.getwd,
+			UserConfigDir: d.userConfigDir,
 		}.Execute(args[1:])
 	}
 
@@ -90,7 +118,7 @@ func execute(args []string, in io.Reader, out, errOut io.Writer) int {
 	}
 
 	userConfigDir := ""
-	if dir, err := os.UserConfigDir(); err == nil {
+	if dir, err := d.userConfigDir(); err == nil {
 		userConfigDir = dir
 	}
 
@@ -98,16 +126,15 @@ func execute(args []string, in io.Reader, out, errOut io.Writer) int {
 	cwd := ""
 	if !target.UseRemote {
 		var err error
-		cwd, err = os.Getwd()
+		cwd, err = d.getwd()
 		if err != nil {
 			fmt.Fprintln(errOut, "Error getting current directory:", err)
 			return 1
 		}
 	}
 
-	fetcher := ghclient.NewClient()
-	snapshot := fetcher.NewSnapshot(target.Repo, target.PR)
-	policy, err := policyresolve.Resolve(snapshot, policyresolve.Options{
+	snap := d.newSnapshot(target.Repo, target.PR)
+	policy, err := policyresolve.Resolve(snap, policyresolve.Options{
 		Target:         target,
 		CWD:            cwd,
 		UserConfigDir:  userConfigDir,
@@ -126,7 +153,7 @@ func execute(args []string, in io.Reader, out, errOut io.Writer) int {
 	}
 
 	gha := isGitHubActions()
-	result, err := runScanAndOutput(snapshot, opts, gha, policy, out, errOut)
+	result, err := runScanAndOutput(snap, opts, gha, policy, out, errOut)
 	if err != nil {
 		fmt.Fprintln(errOut, err)
 	}
@@ -480,6 +507,10 @@ func writeJSONFile(path string, todos []types.TODO, policy todotype.Policy) erro
 	if err != nil {
 		return fmt.Errorf("creating JSON output file %q: %w", path, err)
 	}
+	return writeJSONAndClose(file, path, todos, policy)
+}
+
+func writeJSONAndClose(file io.WriteCloser, path string, todos []types.TODO, policy todotype.Policy) error {
 	writeErr := output.WriteJSON(file, todos, policy)
 	closeErr := file.Close()
 	if writeErr != nil {

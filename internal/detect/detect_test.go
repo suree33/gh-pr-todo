@@ -505,6 +505,18 @@ index 1234567..abcdefg 100644
 				{Filename: "missing.go", Line: 3, Comment: "// TODO: missing file", Type: "TODO"},
 			},
 		},
+		{
+			name: "Missing file falls back to diff regex while fetched file uses contents",
+			diff: singleFileAddedDiff("present.go", "// TODO: present file\n") +
+				singleFileAddedDiff("missing.go", "// FIXME: missing file\n"),
+			files: map[string][]byte{
+				"present.go": []byte("// TODO: present file\n"),
+			},
+			expected: []types.TODO{
+				{Filename: "present.go", Line: 1, Comment: "// TODO: present file", Type: "TODO"},
+				{Filename: "missing.go", Line: 1, Comment: "// FIXME: missing file", Type: "FIXME"},
+			},
+		},
 	}
 
 	for _, tt := range tests {

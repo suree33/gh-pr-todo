@@ -67,76 +67,53 @@ func (c chooser) choose(in io.Reader, out io.Writer, repoPath string, repoErr er
 	return c.text(in, out, repoPath, repoErr, globalPath, globalErr)
 }
 
-func NewFlagSet() *pflag.FlagSet {
+func NewFlagSet(flags *Flags) *pflag.FlagSet {
 	fs := pflag.NewFlagSet("gh pr-todo init", pflag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	fs.Bool("force", false, "Overwrite existing config file")
-	fs.Bool("repo", false, "Create repo config at <repo>/.gh-pr-todo.yml without prompting")
-	fs.Bool("global", false, "Create global config at user config dir/gh-pr-todo/config.yml without prompting")
-	fs.BoolP("help", "h", false, "Display help information")
+	fs.BoolVar(&flags.Force, "force", false, "Overwrite existing config file")
+	fs.BoolVar(&flags.Repo, "repo", false, "Create repo config at <repo>/.gh-pr-todo.yml without prompting")
+	fs.BoolVar(&flags.Global, "global", false, "Create global config at user config dir/gh-pr-todo/config.yml without prompting")
+	fs.BoolVarP(&flags.Help, "help", "h", false, "Display help information")
 	return fs
 }
 
-func ParseFlags(fs *pflag.FlagSet, args []string) (Flags, error) {
-	if err := fs.Parse(args); err != nil {
-		return Flags{}, err
-	}
-	force, err := fs.GetBool("force")
-	if err != nil {
-		return Flags{}, err
-	}
-	repo, err := fs.GetBool("repo")
-	if err != nil {
-		return Flags{}, err
-	}
-	global, err := fs.GetBool("global")
-	if err != nil {
-		return Flags{}, err
-	}
-	help, err := fs.GetBool("help")
-	if err != nil {
-		return Flags{}, err
-	}
-	return Flags{Force: force, Repo: repo, Global: global, Help: help}, nil
-}
-
 func (c Command) Execute(args []string) int {
-	fs := NewFlagSet()
-	flags, err := ParseFlags(fs, args)
-	if err != nil {
-		fmt.Fprintln(c.errWriter(), err)
+	var flags Flags
+	fs := NewFlagSet(&flags)
+	if err := fs.Parse(args); err != nil {
+		fmt.Fprintln(c.ErrOut, err)
 		return 1
 	}
 
 	if flags.Help {
-		PrintUsage(c.usageWriter(), fs)
+		PrintUsage(c.UsageOut, fs)
 		return 0
 	}
 
 	if fs.NArg() > 0 {
-		fmt.Fprintln(c.errWriter(), "gh pr-todo init: unexpected argument")
-		PrintUsage(c.errWriter(), fs)
+		fmt.Fprintln(c.ErrOut, "gh pr-todo init: unexpected argument")
+		PrintUsage(c.ErrOut, fs)
 		return 1
 	}
 
 	target, err := TargetFromFlags(flags.Repo, flags.Global)
 	if err != nil {
-		fmt.Fprintln(c.errWriter(), err)
+		fmt.Fprintln(c.ErrOut, err)
 		return 1
 	}
 
 	cwd := ""
 	if target != TargetGlobal {
-		cwd, err = c.getcwd()
+		cwd, err = c.Getwd()
 		if err != nil {
-			fmt.Fprintln(c.errWriter(), "Error getting current directory:", err)
+			fmt.Fprintln(c.ErrOut, "Error getting current directory:", err)
 			return 1
 		}
 	}
 
-	userConfigDir, _ := c.userConfigDir()
-	if err := c.run(c.In, c.outWriter(), cwd, userConfigDir, flags.Force, target); err != nil {
-		fmt.Fprintln(c.errWriter(), err)
+	userConfigDir, _ := c.UserConfigDir()
+	if err := c.run(c.In, c.Out, cwd, userConfigDir, flags.Force, target); err != nil {
+		fmt.Fprintln(c.ErrOut, err)
 		return 1
 	}
 	return 0
@@ -152,41 +129,6 @@ func (c Command) pathChooser() chooser {
 		return newChooser()
 	}
 	return c.chooser
-}
-
-func (c Command) getcwd() (string, error) {
-	if c.Getwd != nil {
-		return c.Getwd()
-	}
-	return os.Getwd()
-}
-
-func (c Command) userConfigDir() (string, error) {
-	if c.UserConfigDir != nil {
-		return c.UserConfigDir()
-	}
-	return os.UserConfigDir()
-}
-
-func (c Command) outWriter() io.Writer {
-	if c.Out != nil {
-		return c.Out
-	}
-	return os.Stdout
-}
-
-func (c Command) errWriter() io.Writer {
-	if c.ErrOut != nil {
-		return c.ErrOut
-	}
-	return os.Stderr
-}
-
-func (c Command) usageWriter() io.Writer {
-	if c.UsageOut != nil {
-		return c.UsageOut
-	}
-	return c.outWriter()
 }
 
 type runner struct {

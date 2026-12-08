@@ -88,7 +88,12 @@ jobs:
       - *setup-go
 
       - name: Test
-        run: go test -v ./...
+        run: go test -v -covermode=atomic -coverprofile=cover.out ./...
+
+      - name: Check coverage
+        uses: vladopajic/go-test-coverage@v2
+        with:
+          config: ./.testcoverage.yml
 
   actionlint:
     name: Actionlint

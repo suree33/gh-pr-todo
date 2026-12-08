@@ -132,13 +132,13 @@ func parseTODOsWithTreeSitter(file diff.File, content []byte, re *regexp.Regexp)
 	}
 
 	bt, err := grammars.ParseFilePooled(file.Path, content)
-	if err != nil {
+	if err != nil { // coverage-ignore: only an incompatible grammar fails a non-strict parse; the caller falls back to regex
 		return nil
 	}
 	defer bt.Release()
 
 	root := bt.RootNode()
-	if root == nil {
+	if root == nil { // coverage-ignore: a successful parse always yields a root; kept as a guard against the library
 		return nil
 	}
 
@@ -260,9 +260,6 @@ func matchPrefilterLine(line string, syntax commentSyntax, re *regexp.Regexp) bo
 func matchFallbackLine(line string, syntax commentSyntax, re *regexp.Regexp) (string, string, bool) {
 	for _, candidate := range fallbackOpenerCandidates(line, syntax) {
 		normalized := normalizeCommentLines(candidate, syntax)
-		if len(normalized) == 0 {
-			continue
-		}
 		if matches := re.FindStringSubmatch(normalized[0]); len(matches) > 2 {
 			return candidate, strings.ToUpper(matches[2]), true
 		}

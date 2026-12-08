@@ -93,11 +93,7 @@ func Parse(diffOutput string) Diff {
 // parseDiffDestPath extracts and normalizes the destination path from a unified
 // diff "+++ " header line, handling Git's C-style quoting and trailing tab separator.
 func parseDiffDestPath(line string) (string, bool) {
-	raw, ok := strings.CutPrefix(line, "+++ ")
-	if !ok {
-		return "", false
-	}
-	raw = strings.TrimSuffix(raw, "\r")
+	raw := strings.TrimSuffix(strings.TrimPrefix(line, "+++ "), "\r")
 	if idx := strings.IndexByte(raw, '\t'); idx >= 0 {
 		raw = raw[:idx]
 	}

@@ -490,32 +490,11 @@ cd gh-pr-todo
 go build -o gh-pr-todo .
 ```
 
-### Project Structure
-
-```
-├── main.go              # CLI entry point
-├── internal/
-│   ├── config/
-│   │   ├── config.go    # YAML config parsing and local loading
-│   │   └── remote.go    # Remote config loading
-│   ├── github/
-│   │   └── client.go    # GitHub API client (diffs, file contents, remote config)
-│   ├── output/
-│   │   ├── json.go      # Machine-readable JSON output
-│   │   ├── printer.go   # Terminal output rendering
-│   │   └── workflow.go  # GitHub Actions annotation commands
-│   └── parser.go        # Diff parsing logic (Tree-sitter + regex)
-├── pkg/
-│   └── types/
-│       ├── groupby.go   # GroupBy enum
-│       └── todo.go      # TODO type definitions
-```
-
 ## Contributing
 
 1. Fork the repository
 2. Create a feature branch (`git checkout -b feature/amazing-feature`)
-3. Commit your changes (`git commit -m 'Add amazing feature'`)
+3. Commit your changes (`git commit -m 'feat: add amazing feature'`)
 4. Push to the branch (`git push origin feature/amazing-feature`)
 5. Open a Pull Request
 

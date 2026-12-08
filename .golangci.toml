@@ -2,9 +2,32 @@ version = "2"
 
 [linters]
 default = "standard"
+enable = ["depguard", "forbidigo"]
+
+[linters.settings.depguard.rules.stdlib-helpers]
+list-mode = "lax"
+deny = [
+  { pkg = "github.com/stretchr/testify", desc = "use the testing package and reflect.DeepEqual" },
+  { pkg = "github.com/google/go-cmp", desc = "use reflect.DeepEqual" },
+  { pkg = "gotest.tools", desc = "use the testing package" },
+  { pkg = "github.com/onsi/gomega", desc = "use the testing package" },
+  { pkg = "github.com/onsi/ginkgo", desc = "use the testing package with t.Run" },
+  { pkg = "github.com/go-test/deep", desc = "use reflect.DeepEqual" },
+  { pkg = "github.com/kr/pretty", desc = "use fmt %#v" },
+  { pkg = "github.com/pkg/errors", desc = "use errors and fmt.Errorf with %w" },
+  { pkg = "github.com/samber/lo", desc = "use slices and maps" },
+  { pkg = "golang.org/x/exp/slices", desc = "use slices" },
+  { pkg = "golang.org/x/exp/maps", desc = "use maps" },
+]
 
 [linters.settings.errcheck]
 exclude-functions = ["fmt.Fprint", "fmt.Fprintf", "fmt.Fprintln"]
 
+[linters.settings.forbidigo]
+forbid = [
+  { pattern = '^panic$', msg = "return an error instead" },
+  { pattern = '^log\.(Fatal|Panic)(f|ln)?$', msg = "print to stderr and return early instead" },
+]
+
 [formatters]
-enable = ["gofmt"]
+enable = ["gofmt", "goimports"]

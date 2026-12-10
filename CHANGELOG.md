@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.0.1](https://github.com/suree33/gh-pr-todo/compare/v2.0.0...v2.0.1) (2026-12-10)
+
+
+### Miscellaneous Chores
+
+* **deps:** bump github.com/odvcencio/gotreesitter ([#228](https://github.com/suree33/gh-pr-todo/issues/228)) ([4c97800](https://github.com/suree33/gh-pr-todo/commit/4c97800fc840432d0819bca1a40a8429ce1be6ed))
+* replace agent-facing prose with lint and CI checks ([#224](https://github.com/suree33/gh-pr-todo/issues/224)) ([76ec25d](https://github.com/suree33/gh-pr-todo/commit/76ec25d0550b1105c83355d29ae018c1aec62be0))
+
 ## [2.0.0](https://github.com/suree33/gh-pr-todo/compare/v1.3.0...v2.0.0) (2026-12-03)
 
 

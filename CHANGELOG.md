@@ -1,5 +1,14 @@
 # Changelog
 
+## [2.0.2](https://github.com/suree33/gh-pr-todo/compare/v2.0.1...v2.0.2) (2026-12-11)
+
+
+### Miscellaneous Chores
+
+* **deps:** bump github.com/bmatcuk/doublestar/v4 from 4.9.2 to 4.10.7 ([#229](https://github.com/suree33/gh-pr-todo/issues/229)) ([0d86745](https://github.com/suree33/gh-pr-todo/commit/0d867452156cae8189ab2f7df72421615169fb90))
+* **deps:** bump github.com/cli/go-gh/v2 from 2.17.0 to 2.17.1 ([#232](https://github.com/suree33/gh-pr-todo/issues/232)) ([905e447](https://github.com/suree33/gh-pr-todo/commit/905e44702c901c6acb0fa0751146d0ebb95947be))
+* **deps:** pin Dependabot commit prefix to chore(deps) ([#230](https://github.com/suree33/gh-pr-todo/issues/230)) ([57afbe0](https://github.com/suree33/gh-pr-todo/commit/57afbe0c010cf61caef5a81ea9fddde0d0e3f6cd))
+
 ## [2.0.1](https://github.com/suree33/gh-pr-todo/compare/v2.0.0...v2.0.1) (2026-12-10)
 
 

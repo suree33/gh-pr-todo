@@ -4,7 +4,7 @@ go 1.26.7
 
 require (
 	charm.land/huh/v2 v2.0.3
-	github.com/bmatcuk/doublestar/v4 v4.9.2
+	github.com/bmatcuk/doublestar/v4 v4.10.7
 	github.com/briandowns/spinner v1.23.2
 	github.com/cli/go-gh/v2 v2.17.0
 	github.com/fatih/color v1.19.0

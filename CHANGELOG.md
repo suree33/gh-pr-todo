@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.0.3](https://github.com/suree33/gh-pr-todo/compare/v2.0.2...v2.0.3) (2026-12-19)
+
+
+### Miscellaneous Chores
+
+* **deps:** bump golang.org/x/term from 0.48.0 to 0.49.0 ([#233](https://github.com/suree33/gh-pr-todo/issues/233)) ([3801c1a](https://github.com/suree33/gh-pr-todo/commit/3801c1ae608f3c3af25e4db22fd777e714b54336))
+
 ## [2.0.2](https://github.com/suree33/gh-pr-todo/compare/v2.0.1...v2.0.2) (2026-12-11)
 
 

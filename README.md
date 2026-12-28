@@ -21,6 +21,8 @@ A GitHub CLI extension that extracts TODO-style comments from pull request diffs
 gh ext install Suree33/gh-pr-todo
 ```
 
+For Nix users, the repository provides a flake for `x86_64-linux` and `aarch64-darwin`. Its `packages.<system>.default` installs `bin/gh-pr-todo` for Nix configurations such as Home Manager's `programs.gh.extensions`.
+
 **Prerequisites:**
 
 - [GitHub CLI](https://cli.github.com/) installed and authenticated

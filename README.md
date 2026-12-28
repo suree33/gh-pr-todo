@@ -21,9 +21,17 @@ A GitHub CLI extension that extracts TODO-style comments from pull request diffs
 gh ext install Suree33/gh-pr-todo
 ```
 
+For Nix users, the repository provides a flake for `x86_64-linux` and `aarch64-darwin`. Its `packages.<system>.default` installs `bin/gh-pr-todo` for Nix configurations such as Home Manager's `programs.gh.extensions`.
+
 **Prerequisites:**
 
 - [GitHub CLI](https://cli.github.com/) installed and authenticated
+
+### Nix binary cache
+
+Run `cachix use <cache>` and build the release with `nix build github:Suree33/gh-pr-todo/<tag>#default`. Keep the tag's `flake.lock` to match the cached build.
+
+Release builds require the `CACHIX_CACHE_NAME` repository variable and `CACHIX_AUTH_TOKEN` secret to publish to Cachix.
 
 ## Usage
 

@@ -31,7 +31,7 @@ For Nix users, the repository provides a flake for `x86_64-linux` and `aarch64-d
 
 Run `cachix use <cache>` and build the release with `nix build github:Suree33/gh-pr-todo/<tag>#default`. Keep the tag's `flake.lock` to match the cached build.
 
-To enable uploads after release assets are published, set the repository variable `CACHIX_CACHE_NAME` and secret `CACHIX_AUTH_TOKEN`.
+Release builds require the `CACHIX_CACHE_NAME` repository variable and `CACHIX_AUTH_TOKEN` secret to publish to Cachix.
 
 ## Usage
 

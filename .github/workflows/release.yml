@@ -14,14 +14,9 @@ jobs:
     outputs:
       release_created: ${{ steps.release.outputs.release_created }}
       tag_name: ${{ steps.release.outputs.tag_name }}
-      cache_configured: ${{ steps.cachix-config.outputs.configured }}
     steps:
       - uses: googleapis/release-please-action@v5
         id: release
-
-      - name: Check Cachix configuration
-        id: cachix-config
-        run: echo "configured=${{ secrets.CACHIX_AUTH_TOKEN != '' && vars.CACHIX_CACHE_NAME != '' }}" >> "$GITHUB_OUTPUT"
 
   publish-assets:
     needs: release
@@ -39,7 +34,6 @@ jobs:
 
   publish-nix-cache:
     needs: [release, publish-assets]
-    if: needs.release.outputs.cache_configured == 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     permissions:
@@ -53,6 +47,14 @@ jobs:
           - os: macos-latest
             system: aarch64-darwin
     steps:
+      - name: Check Cachix configuration
+        env:
+          CACHIX_CACHE_NAME: ${{ vars.CACHIX_CACHE_NAME }}
+          CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
+        run: |
+          : "${CACHIX_CACHE_NAME:?Missing repository variable}"
+          : "${CACHIX_AUTH_TOKEN:?Missing repository secret}"
+
       - name: Checkout release tag
         uses: actions/checkout@v7
         with:

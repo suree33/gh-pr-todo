@@ -78,6 +78,26 @@ jobs:
           - name: Build windows-arm64
             run: GOOS=windows GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o dist/windows-arm64.exe
 
+  nix:
+    name: Nix
+    timeout-minutes: 15
+    runs-on: ubuntu-latest
+
+    steps:
+      - *checkout
+
+      - name: Allow unprivileged user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 2>/dev/null || true
+
+      - name: Setup Nix
+        uses: cachix/install-nix-action@v32
+
+      - name: Build
+        run: nix build .#default --no-link
+
+      - name: Evaluate Darwin package
+        run: nix eval --raw .#packages.aarch64-darwin.default.drvPath > /dev/null
+
   test:
     name: Test
     timeout-minutes: 15

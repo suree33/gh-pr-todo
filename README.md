@@ -29,9 +29,11 @@ For Nix users, the repository provides a flake for `x86_64-linux` and `aarch64-d
 
 ### Nix binary cache
 
-Run `cachix use <cache>` and build the release with `nix build github:Suree33/gh-pr-todo/<tag>#default`. Keep the tag's `flake.lock` to match the cached build.
+Every push to `main` builds the flake's `default` package natively for `x86_64-linux` and `aarch64-darwin` and publishes it to Cachix, so consumers can track `main` instead of waiting for a release tag.
 
-Release builds require the `CACHIX_CACHE_NAME` repository variable and `CACHIX_AUTH_TOKEN` secret to publish to Cachix.
+Run `cachix use <cache>` and build from `main` with `nix build github:Suree33/gh-pr-todo#default`. Keep `flake.lock` pinned to a commit on `main` whose build has been published.
+
+Publishing requires the `CACHIX_CACHE_NAME` repository variable and `CACHIX_AUTH_TOKEN` secret; the workflow fails before building when either is missing. It runs only for pushes to `main`, so pull requests and other refs never receive the secret.
 
 ## Usage
 

@@ -33,7 +33,7 @@ jobs:
           release_tag: ${{ needs.release.outputs.tag_name }}
 
   publish-nix-cache:
-    needs: [release, publish-assets]
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     permissions:
@@ -55,10 +55,9 @@ jobs:
           : "${CACHIX_CACHE_NAME:?Missing repository variable}"
           : "${CACHIX_AUTH_TOKEN:?Missing repository secret}"
 
-      - name: Checkout release tag
+      - name: Checkout
         uses: actions/checkout@v7
         with:
-          ref: ${{ needs.release.outputs.tag_name }}
           persist-credentials: false
 
       - name: Setup Nix

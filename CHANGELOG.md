@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.0.4](https://github.com/suree33/gh-pr-todo/compare/v2.0.3...v2.0.4) (2026-12-28)
+
+
+### Miscellaneous Chores
+
+* **nix:** add flake package for Linux and macOS ([#236](https://github.com/suree33/gh-pr-todo/issues/236)) ([c95c4b6](https://github.com/suree33/gh-pr-todo/commit/c95c4b6ba8394a2ac0fb50d08e78fe2a954ee66e))
+
 ## [2.0.3](https://github.com/suree33/gh-pr-todo/compare/v2.0.2...v2.0.3) (2026-12-19)
 
 

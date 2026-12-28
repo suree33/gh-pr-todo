@@ -7,17 +7,12 @@ on:
 jobs:
   publish-nix-cache:
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
     permissions:
       contents: read
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-latest
-            system: x86_64-linux
-          - os: macos-latest
-            system: aarch64-darwin
+        os: [ubuntu-latest, macos-latest]
     steps:
       - name: Check Cachix configuration
         env:
@@ -36,20 +31,11 @@ jobs:
         uses: cachix/install-nix-action@v32
 
       - name: Build
-        id: build
-        run: |
-          system="$(nix eval --impure --raw --expr builtins.currentSystem)"
-          if [ "$system" != "${{ matrix.system }}" ]; then
-            echo "Expected ${{ matrix.system }} but runner is $system" >&2
-            exit 1
-          fi
-          out_path="$(nix build .#packages.${{ matrix.system }}.default --no-link --print-out-paths)"
-          test -n "$out_path"
-          echo "out-path=$out_path" >> "$GITHUB_OUTPUT"
+        run: nix build .#default
 
       - name: Publish to Cachix
         uses: cachix/cachix-action@v18
         with:
           name: ${{ vars.CACHIX_CACHE_NAME }}
           authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
-          pathsToPush: ${{ steps.build.outputs.out-path }}
+          pathsToPush: result

@@ -32,56 +32,6 @@ jobs:
           go_version_file: go.mod
           release_tag: ${{ needs.release.outputs.tag_name }}
 
-  publish-nix-cache:
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
-    permissions:
-      contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-latest
-            system: x86_64-linux
-          - os: macos-latest
-            system: aarch64-darwin
-    steps:
-      - name: Check Cachix configuration
-        env:
-          CACHIX_CACHE_NAME: ${{ vars.CACHIX_CACHE_NAME }}
-          CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
-        run: |
-          : "${CACHIX_CACHE_NAME:?Missing repository variable}"
-          : "${CACHIX_AUTH_TOKEN:?Missing repository secret}"
-
-      - name: Checkout
-        uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-
-      - name: Setup Nix
-        uses: cachix/install-nix-action@v32
-
-      - name: Build
-        id: build
-        run: |
-          system="$(nix eval --impure --raw --expr builtins.currentSystem)"
-          if [ "$system" != "${{ matrix.system }}" ]; then
-            echo "Expected ${{ matrix.system }} but runner is $system" >&2
-            exit 1
-          fi
-          out_path="$(nix build .#packages.${{ matrix.system }}.default --no-link --print-out-paths)"
-          test -n "$out_path"
-          echo "out-path=$out_path" >> "$GITHUB_OUTPUT"
-
-      - name: Publish to Cachix
-        uses: cachix/cachix-action@v18
-        with:
-          name: ${{ vars.CACHIX_CACHE_NAME }}
-          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
-          pathsToPush: ${{ steps.build.outputs.out-path }}
-
   # Populate the gh-pr-todo action cache in main scope so the pr-todo job in ci.yml can
   # restore it for every pull request (PR refs cannot share a cache). Same runner as ci.yml.
   warm-pr-todo-cache:

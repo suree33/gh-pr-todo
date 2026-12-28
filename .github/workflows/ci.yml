@@ -86,9 +86,6 @@ jobs:
     steps:
       - *checkout
 
-      - name: Allow unprivileged user namespaces
-        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 2>/dev/null || true
-
       - name: Setup Nix
         uses: cachix/install-nix-action@v32
 

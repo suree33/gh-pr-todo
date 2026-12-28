@@ -23,6 +23,12 @@ gh ext install Suree33/gh-pr-todo
 
 For Nix users, the repository provides a flake for `x86_64-linux` and `aarch64-darwin`. Its `packages.<system>.default` installs `bin/gh-pr-todo` for Nix configurations such as Home Manager's `programs.gh.extensions`.
 
+### Nix binary cache
+
+On release, the `publish-nix-cache` job builds the flake's `default` package natively for `x86_64-linux` and `aarch64-darwin` from the release tag and pushes it to Cachix. It publishes only when release-please created a release, `publish-assets` succeeded, and both the repository variable `CACHIX_CACHE_NAME` and the secret `CACHIX_AUTH_TOKEN` are set; otherwise the job skips publishing. To enable it, create a Cachix cache and add those two values in the repository settings.
+
+To use the cache, configure the same cache locally (`cachix use <cache>`) and build from the same release tag so Nix uses that tag's `flake.lock`, for example `nix build github:Suree33/gh-pr-todo/<tag>#default`.
+
 **Prerequisites:**
 
 - [GitHub CLI](https://cli.github.com/) installed and authenticated

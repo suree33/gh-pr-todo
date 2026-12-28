@@ -25,16 +25,16 @@ jobs:
 
     steps:
       - &checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
 
       - &setup-go
         name: Setup Go
-        uses: actions/setup-go@v7
+        uses: actions/setup-go@v7.1.0
         with:
           go-version-file: go.mod
 
       - name: Lint
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@v9.3.0
 
   build:
     name: Build
@@ -47,7 +47,7 @@ jobs:
       - *checkout
 
       - name: Setup Go
-        uses: actions/setup-go@v7
+        uses: actions/setup-go@v7.1.0
         with:
           go-version-file: go.mod
           cache-dependency-path: go.sum
@@ -87,7 +87,7 @@ jobs:
       - *checkout
 
       - name: Setup Nix
-        uses: cachix/install-nix-action@v32
+        uses: cachix/install-nix-action@v32.1.1
 
       - name: Build
         run: nix build .#default --no-link
@@ -108,7 +108,7 @@ jobs:
         run: go test -v -covermode=atomic -coverprofile=cover.out ./...
 
       - name: Check coverage
-        uses: vladopajic/go-test-coverage@v2
+        uses: vladopajic/go-test-coverage@v2.23.1
         with:
           config: ./.testcoverage.yml
 
@@ -138,4 +138,4 @@ jobs:
 
     steps:
       - name: Check PR TODOs
-        uses: Suree33/gh-pr-todo-action@v1
+        uses: Suree33/gh-pr-todo-action@v1.2.1

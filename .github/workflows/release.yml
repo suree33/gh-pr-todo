@@ -15,7 +15,7 @@ jobs:
       release_created: ${{ steps.release.outputs.release_created }}
       tag_name: ${{ steps.release.outputs.tag_name }}
     steps:
-      - uses: googleapis/release-please-action@v5
+      - uses: googleapis/release-please-action@v5.0.4
         id: release
 
   publish-assets:
@@ -25,9 +25,9 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
 
-      - uses: cli/gh-extension-precompile@v2
+      - uses: cli/gh-extension-precompile@v2.2.0
         with:
           go_version_file: go.mod
           release_tag: ${{ needs.release.outputs.tag_name }}
@@ -43,7 +43,7 @@ jobs:
       contents: read
       pull-requests: read
     steps:
-      - uses: Suree33/gh-pr-todo-action@v1
+      - uses: Suree33/gh-pr-todo-action@v1.2.1
         with:
           version: ${{ needs.release.outputs.tag_name }}
           repository: Suree33/gh-pr-todo

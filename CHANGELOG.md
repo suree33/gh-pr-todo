@@ -1,5 +1,14 @@
 # Changelog
 
+## [2.0.5](https://github.com/suree33/gh-pr-todo/compare/v2.0.4...v2.0.5) (2026-12-29)
+
+
+### Miscellaneous Chores
+
+* **deps:** bump golangci/golangci-lint-action from 9.3.0 to 10.0.0 ([#241](https://github.com/suree33/gh-pr-todo/issues/241)) ([934d19c](https://github.com/suree33/gh-pr-todo/commit/934d19c94a01cfb87312502474a1aa0532c8acf1))
+* lock GitHub Actions dependencies with actions.lock ([#240](https://github.com/suree33/gh-pr-todo/issues/240)) ([77175ae](https://github.com/suree33/gh-pr-todo/commit/77175aee440fa7339d6b69c11fdc116fe111e10c))
+* **release:** publish Nix cache on every main push ([#238](https://github.com/suree33/gh-pr-todo/issues/238)) ([8abe8fe](https://github.com/suree33/gh-pr-todo/commit/8abe8fe5e48c1a771c6c1b93de201e361243a97d))
+
 ## [2.0.4](https://github.com/suree33/gh-pr-todo/compare/v2.0.3...v2.0.4) (2026-12-28)
 
 
